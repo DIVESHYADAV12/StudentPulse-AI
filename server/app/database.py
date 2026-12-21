@@ -66,6 +66,8 @@ demo_seed: Dict[str, Dict[str, Any]] = {
 
 async def connect_database():
     await store.connect(settings.DATABASE_URL)
+    if not settings.ENABLE_DEMO_ACCOUNT:
+        return
     existing = await store.find_one("users", {"email": "student@university.edu"})
     if not existing:
         await store.insert("users", demo_seed["users"]["demo-student-id"])

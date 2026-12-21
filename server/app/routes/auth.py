@@ -49,9 +49,11 @@ async def register(user_in: UserCreate):
 @router.post("/login", response_model=Token)
 async def login(credentials: UserLogin):
     email_clean = credentials.email.strip().lower()
+    if not settings.ENABLE_DEMO_ACCOUNT and email_clean == "student@university.edu":
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
     user = await find_user_by_email(email_clean)
     
-    if not user and email_clean == "student@university.edu":
+    if settings.ENABLE_DEMO_ACCOUNT and not user and email_clean == "student@university.edu":
         demo_record = {
             "email": "student@university.edu",
             "full_name": "Alex Chen (Demo Student)",
@@ -108,6 +110,8 @@ async def get_ai_status():
 
 @router.post("/groq-config")
 async def save_groq_config(payload: AIConfigRequest):
+    if settings.ENVIRONMENT.lower() != "development":
+        raise HTTPException(status_code=404, detail="Not found")
     clean_key = payload.api_key.strip()
     if len(clean_key) < 10:
         raise HTTPException(status_code=400, detail="Invalid Groq API key format. Expected a valid key from console.groq.com.")
@@ -145,6 +149,8 @@ async def save_groq_config(payload: AIConfigRequest):
 
 @router.post("/ai-config")
 async def save_ai_config(payload: AIConfigRequest):
+    if settings.ENVIRONMENT.lower() != "development":
+        raise HTTPException(status_code=404, detail="Not found")
     clean_key = payload.api_key.strip()
     if len(clean_key) < 10:
         raise HTTPException(status_code=400, detail="Invalid API key format")

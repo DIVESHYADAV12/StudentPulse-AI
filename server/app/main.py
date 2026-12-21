@@ -1,5 +1,7 @@
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from pathlib import Path
+from app.web import mount_frontend
 from app.services.ai_client import AIUnavailable
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
@@ -59,15 +61,6 @@ app.include_router(mentor.router)
 app.include_router(quiz.router)
 app.include_router(roadmaps.router)
 
-@app.get("/")
-async def root():
-    return {
-        "message": "Welcome to StudentPulse AI API",
-        "version": "1.0.0",
-        "status": "online",
-        "docs_url": "/docs"
-    }
-
 @app.get("/api/health")
 async def health_check():
     return {
@@ -77,3 +70,17 @@ async def health_check():
         "gemini_api_configured": bool(settings.GEMINI_API_KEY),
         "environment": settings.ENVIRONMENT
     }
+
+
+if settings.SERVE_FRONTEND:
+    directory = Path(settings.FRONTEND_DIST) if settings.FRONTEND_DIST else Path(__file__).resolve().parents[2] / "client" / "dist"
+    mount_frontend(app, directory)
+else:
+    @app.get("/")
+    async def root():
+        return {
+            "message": "Welcome to StudentPulse AI API",
+            "version": "1.0.0",
+            "status": "online",
+            "docs_url": "/docs"
+        }

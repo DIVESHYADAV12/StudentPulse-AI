@@ -118,3 +118,45 @@ message and shows a retry countdown. Interview provider errors do not count as z
 if the final summary fails, accepted question grades are saved for a later retry.
 Curated quizzes remain explicitly labelled by ai_generated=false. Deterministic skill analysis
 is labelled ai_generated=false with an ai_notice. Provider quotas still apply.
+
+
+## Deploy on Render with Neon PostgreSQL (native runtime)
+
+This repository includes render.yaml and render-build.sh. Render uses its native Python
+runtime; the build script installs backend dependencies and compiles the React client.
+FastAPI serves client/dist and the API from one origin. Browser refreshes on /dashboard,
+/skill-quiz and other React routes work without a separate frontend host.
+
+1. Create a Neon Free PostgreSQL project and obtain its PostgreSQL connection URL.
+   Use the URL supplied by Neon, including sslmode=require/channel_binding parameters.
+   A laptop localhost connection URL will not work on Render.
+2. Connect this GitHub repository to Render and create a Blueprint from render.yaml.
+   Keep the service plan set to Free. No paid Render database is created by this file.
+3. Supply DATABASE_URL (Neon), GROQ_API_KEY and GEMINI_API_KEY as secret environment
+   variables. JWT_SECRET is generated automatically by the Blueprint. Never commit secrets.
+4. Deploy main. The health-check path is /api/health. Verify database_backend=postgresql
+   and database_connected=true, then register your own account in the hosted app.
+
+Manual Render settings, if not using a Blueprint:
+
+- Runtime: Python
+- Root directory: leave empty (repository root)
+- Build command: bash render-build.sh
+- Start command: python server/run.py
+- Plan: Free
+- PYTHON_VERSION=3.12.10, NODE_VERSION=22
+- ENVIRONMENT=production, SERVE_FRONTEND=true, ENABLE_DEMO_ACCOUNT=false
+- JWT_SECRET: a fresh random value of at least 32 characters
+- DATABASE_URL, GROQ_API_KEY, GEMINI_API_KEY: secret values from the providers
+
+Render supplies PORT; the server binds to 0.0.0.0. No API URL needs to be compiled into
+the client because it uses relative /api/v1 requests. VITE_ENABLE_DEMO_LOGIN=false is set
+by the build script. Production rejects missing database/default JWT settings and disables
+the development endpoints that change AI credentials.
+
+Free-plan limits still apply. Render free web services sleep after idle periods and have
+cold starts. Neon has storage/compute limits and can suspend idle compute. This deployment
+uses Neon rather than Render's 30-day free database. Existing laptop database rows are not
+copied automatically; the hosted database starts with fresh user data.
+
+References: https://render.com/docs/free and https://neon.com/docs/introduction/plans

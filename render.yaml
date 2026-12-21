@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: studentpulse-ai
+    runtime: python
+    plan: free
+    region: singapore
+    repo: https://github.com/DIVESHYADAV12/StudentPulse-AI
+    branch: main
+    buildCommand: bash render-build.sh
+    startCommand: python server/run.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: NODE_VERSION
+        value: 22
+      - key: ENVIRONMENT
+        value: production
+      - key: SERVE_FRONTEND
+        value: "true"
+      - key: ENABLE_DEMO_ACCOUNT
+        value: "false"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

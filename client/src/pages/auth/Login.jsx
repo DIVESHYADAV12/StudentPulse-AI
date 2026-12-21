@@ -6,6 +6,7 @@ import { BrandMark } from '../../components/common/BrandLogo';
 import { Mail, Lock, ArrowRight, AlertCircle, Zap } from 'lucide-react';
 
 export const Login = () => {
+  const demoEnabled = import.meta.env.VITE_ENABLE_DEMO_LOGIN !== 'false';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -57,7 +58,7 @@ export const Login = () => {
         </div>
 
         {/* One-Click Demo Banner */}
-        <div className="mb-6 p-4 rounded-control bg-forest-50 border border-forest-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {demoEnabled && (<div className="mb-6 p-4 rounded-control bg-forest-50 border border-forest-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold text-forest-950 flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 fill-forest-700 text-forest-700" aria-hidden="true" /> Demo Account
@@ -73,7 +74,7 @@ export const Login = () => {
           >
             {loading ? 'Signing in...' : 'Sign In as Demo'}
           </Button>
-        </div>
+        </div>)}
 
         {error && (
           <div
