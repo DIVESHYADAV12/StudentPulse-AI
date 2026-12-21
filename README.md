@@ -8,9 +8,9 @@
 
 * **Frontend:** React 18, Vite, Tailwind CSS, Lucide Icons, Recharts.
   * *Theme:* Luxury EdTech / Emerald Green (`#064E3B`, `#059669`) & Warm Cream (`#FAF8F5`).
-* **Backend:** Python FastAPI, Motor (Async MongoDB), Pydantic v2, Uvicorn.
-* **Database:** MongoDB Atlas (Cloud NoSQL).
-* **AI Engine:** Google Gemini Flash (`gemini-1.5-flash`) via Google AI Studio (Free Tier).
+* **Backend:** Python FastAPI, Psycopg (Async PostgreSQL), Pydantic v2, Uvicorn.
+* **Database:** PostgreSQL (JSONB domain tables).
+* **AI Engine:** Google Gemini Flash (`gemini-2.5-flash`) via Google AI Studio (Free Tier).
 
 ---
 
@@ -31,7 +31,7 @@ StudentPulseAi/
 ├── server/                 # FastAPI Backend Application
 │   ├── app/
 │   │   ├── config.py       # Pydantic Settings & environment variables
-│   │   ├── database.py     # Async Motor MongoDB connection & collection helpers
+│   │   ├── database.py     # Async PostgreSQL connection & record helpers
 │   │   └── main.py         # FastAPI application, CORS, health checks
 │   ├── run.py              # Python runner script
 │   ├── requirements.txt    # Python dependencies
@@ -52,10 +52,10 @@ StudentPulseAi/
    ```
 2. Activate the virtual environment:
    ```bash
-   source venv/bin/activate
+   source .venv/bin/activate
    ```
 3. (Optional) Add your credentials to `server/.env`:
-   * **MongoDB Atlas URI:** Obtain from [cloud.mongodb.com](https://cloud.mongodb.com/) (M0 Free Tier).
+   * **PostgreSQL:** Set `DATABASE_URL=postgresql://user:password@host:5432/studentpulse` in `server/.env`. Hosted PostgreSQL providers may require `?sslmode=require`.
    * **Gemini API Key:** Obtain free from [aistudio.google.com](https://aistudio.google.com/).
 4. Start the backend:
    ```bash
@@ -84,3 +84,37 @@ StudentPulseAi/
 - [x] **Phase 4: AI Mock Interview Preparation & Action Plan Engine** *(Completed)*
 - [x] **Phase 5: 24/7 AI Career Mentor & UI/UX Polish** *(Completed)*
 # StudentPulse-AI
+
+
+## PostgreSQL storage
+
+Install backend dependencies with `python -m pip install -r requirements.txt`.
+Set `DATABASE_URL` in `server/.env` to a PostgreSQL connection URL, then run the backend.
+A service HTTP API key is not a database connection URL; use the provider's PostgreSQL connection string.
+The database user needs permission to create the `studentpulse` schema and its tables on first startup.
+`server/migrations/001_postgresql.sql` creates separate JSONB tables for users, profiles, analyses,
+plans, interviews, chats, and quizzes, with primary keys, user indexes, and unique email/profile/plan indexes.
+Application IDs remain text strings; no MongoDB or BSON runtime is required.
+
+With no `DATABASE_URL`, development uses temporary in-memory storage and health reports
+`database_backend: memory`. With a URL configured, connection/schema errors stop startup
+instead of discarding persistence. `/api/health` reports `database_backend: postgresql`
+and `database_connected: true` after successful initialization.
+Never commit `server/.env` or share database passwords in chat.
+Existing in-memory demo data is temporary; this change does not import data from an old MongoDB server.
+
+
+## AI availability and retry behavior
+
+AI requests use async HTTP with a 25-second total budget (including queue wait/backoff),
+one short retry at most, and provider Retry-After cooldowns. Only the configured model is used.
+`AI_REQUEST_TIMEOUT_SECONDS` and `AI_ANALYSIS_CACHE_SECONDS` can be set in server/.env.
+Successful Gemini advice is schema-validated and cached for five minutes per owner/role/evidence;
+changed skills or portfolio projects invalidate that cache.
+
+When mentor or interview AI is unavailable the API returns HTTP 503 with a readable detail,
+code, and retry_after; rate limits also include a Retry-After header. The mentor UI keeps your
+message and shows a retry countdown. Interview provider errors do not count as zero grades;
+if the final summary fails, accepted question grades are saved for a later retry.
+Curated quizzes remain explicitly labelled by ai_generated=false. Deterministic skill analysis
+is labelled ai_generated=false with an ai_notice. Provider quotas still apply.

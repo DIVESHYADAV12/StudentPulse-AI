@@ -1,27 +1,25 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
 import { Navbar } from './Navbar';
+import { PageContainer } from './PageContainer';
 
 export const Layout = () => {
   return (
-    <div className="min-h-screen bg-cream-50 text-navy-900 flex flex-col justify-between">
+    <div className="min-h-screen bg-surface-canvas text-ink-primary flex flex-col">
       <Navbar />
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8">
+      <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col w-full outline-none">
         <Outlet />
       </main>
-      <footer className="border-t border-cream-200/80 bg-white py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between text-xs text-navy-800/60 gap-4">
+      <footer className="border-t border-line bg-surface py-5 mt-auto">
+        <PageContainer className="flex flex-col sm:flex-row items-center justify-between text-xs text-ink-muted gap-3">
           <p>© {new Date().getFullYear()} StudentPulse AI. Empowering next-generation engineers.</p>
-          <div className="flex items-center gap-6">
-            <span>FastAPI Server</span>
-            <span>•</span>
-            <span>React + Vite</span>
-            <span>•</span>
-            <span>MongoDB Atlas</span>
-            <span>•</span>
-            <span>Google Gemini Flash</span>
+          <div className="flex items-center flex-wrap justify-center gap-x-4 gap-y-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-forest-600" aria-hidden="true" />
+            <span>A little progress, every day.</span>
+            <span aria-hidden="true">•</span>
+            <span>Your future starts here</span>
           </div>
-        </div>
+        </PageContainer>
       </footer>
     </div>
   );

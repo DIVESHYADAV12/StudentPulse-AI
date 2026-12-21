@@ -5,15 +5,17 @@ from app.models.interview import (
     SubmitAnswerRequest
 )
 from app.core.dependencies import get_current_user
-from app.database import db_instance, is_db_connected, memory_store, get_or_create_profile, update_profile
+from app.database import store, get_or_create_profile
+from app.services.readiness_service import sync_composite_readiness
 from app.services.interview_service import (
     create_interview_session, 
     evaluate_interview_answer,
     generate_final_interview_evaluation
 )
 from app.config import settings
+from app.services.ai_client import AIUnavailable, transport
 from typing import Dict, Any, List
-import tempfile, os, logging
+import logging
 
 logger = logging.getLogger("studentpulse.interview")
 
@@ -24,14 +26,11 @@ async def start_interview(
     payload: InterviewSessionCreate,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    session = create_interview_session(current_user["id"], payload)
+    profile = await get_or_create_profile(current_user["id"])
+    session = await create_interview_session(current_user["id"], payload, profile=profile)
     session_dict = session.model_dump()
 
-    if is_db_connected():
-        res = await db_instance.db["mock_interviews"].insert_one(session_dict)
-        session.id = str(res.inserted_id)
-    else:
-        memory_store["mock_interviews"][session.id] = session_dict
+    await store.insert("mock_interviews", session_dict)
 
     return session
 
@@ -40,18 +39,9 @@ async def get_session(
     session_id: str,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    if is_db_connected():
-        from bson import ObjectId
-        try:
-            doc = await db_instance.db["mock_interviews"].find_one({"_id": ObjectId(session_id)})
-            if doc:
-                doc["id"] = str(doc.pop("_id"))
-                return InterviewSession(**doc)
-        except Exception:
-            pass
-
-    if session_id in memory_store["mock_interviews"]:
-        return InterviewSession(**memory_store["mock_interviews"][session_id])
+    doc = await store.find_one("mock_interviews", {"id": session_id, "user_id": current_user["id"]})
+    if doc:
+        return InterviewSession(**doc)
 
     raise HTTPException(status_code=404, detail="Interview session not found")
 
@@ -73,21 +63,24 @@ async def submit_answer(
     if not target_q:
         raise HTTPException(status_code=404, detail="Question ID not found in session")
 
-    # Evaluate answer with AI
-    evaluation = await evaluate_interview_answer(
-        question_text=target_q.question_text,
-        user_answer=payload.user_answer,
-        topic=target_q.topic,
-        target_role=session.target_role,
-        ideal_ref=target_q.ideal_answer
-    )
+    if session.status == "completed" and target_q.user_answer == payload.user_answer:
+        return session
 
-    target_q.user_answer = payload.user_answer
-    target_q.score = evaluation.get("score", 7)
-    target_q.feedback = evaluation.get("feedback")
-    target_q.strengths = evaluation.get("strengths", [])
-    target_q.improvements = evaluation.get("improvements", [])
-    target_q.ideal_answer = evaluation.get("ideal_answer")
+    # Reuse an accepted grade if only the final AI summary failed previously.
+    if target_q.score is None or target_q.user_answer != payload.user_answer:
+        evaluation = await evaluate_interview_answer(
+            question_text=target_q.question_text,
+            user_answer=payload.user_answer,
+            topic=target_q.topic,
+            target_role=session.target_role,
+            ideal_ref=target_q.ideal_answer,
+        )
+        target_q.user_answer = payload.user_answer
+        target_q.score = evaluation["score"]
+        target_q.feedback = evaluation["feedback"]
+        target_q.strengths = evaluation.get("strengths", [])
+        target_q.improvements = evaluation.get("improvements", [])
+        target_q.ideal_answer = evaluation.get("ideal_answer")
 
     # Check if all questions are answered
     answered_scores = [q.score for q in session.questions if q.score is not None]
@@ -96,7 +89,12 @@ async def submit_answer(
         profile = await get_or_create_profile(current_user["id"])
 
         # Generate deeply personalized Groq AI Evaluation & Experienced Mentor Suggestions
-        final_eval = await generate_final_interview_evaluation(session, profile)
+        try:
+            final_eval = await generate_final_interview_evaluation(session, profile)
+        except AIUnavailable:
+            session.status = "in_progress"
+            await store.replace("mock_interviews", {"id": session_id, "user_id": current_user["id"]}, session.model_dump())
+            raise
         session.overall_score = final_eval.get("overall_score", int((sum(answered_scores) / len(answered_scores)) * 10))
         session.hiring_verdict = final_eval.get("hiring_verdict", "Hire" if session.overall_score >= 70 else "Needs Development")
         session.summary_feedback = final_eval.get("executive_summary")
@@ -104,40 +102,21 @@ async def submit_answer(
         session.key_improvements = final_eval.get("key_improvements", [])
         session.mentor_advice = final_eval.get("mentor_advice")
 
-        # Dynamic readiness score boost for completing interviews
-        current_readiness = profile.get("readiness_score", 35.0)
-        new_score = min(round(current_readiness + (session.overall_score * 0.05), 1), 99.0)
-        await update_profile(current_user["id"], {"readiness_score": new_score})
-
-    # Save update
+    # Save update first so completed interview is included in composite readiness
     session_dict = session.model_dump()
-    if is_db_connected():
-        from bson import ObjectId
-        await db_instance.db["mock_interviews"].update_one(
-            {"_id": ObjectId(session_id)},
-            {"$set": session_dict}
-        )
-    else:
-        memory_store["mock_interviews"][session_id] = session_dict
+    await store.replace("mock_interviews", {"id": session_id, "user_id": current_user["id"]}, session_dict)
+
+    if session.status == "completed":
+        profile = await get_or_create_profile(current_user["id"])
+        await sync_composite_readiness(current_user["id"], profile)
 
     return session
 
 @router.get("/user/history", response_model=List[InterviewSession])
 async def get_interview_history(current_user: Dict[str, Any] = Depends(get_current_user)):
     user_id = current_user["id"]
-    if is_db_connected():
-        cursor = db_instance.db["mock_interviews"].find({"user_id": user_id}).sort("created_at", -1)
-        history = []
-        async for doc in cursor:
-            doc["id"] = str(doc.pop("_id"))
-            history.append(InterviewSession(**doc))
-        return history
-
-    history = [
-        InterviewSession(**s) for s in memory_store["mock_interviews"].values()
-        if s.get("user_id") == user_id
-    ]
-    return sorted(history, key=lambda x: x.created_at, reverse=True)
+    docs = await store.find_many("mock_interviews", {"user_id": user_id}, sort="created_at", descending=True)
+    return [InterviewSession(**doc) for doc in docs]
 
 
 @router.post("/transcribe")
@@ -145,47 +124,22 @@ async def transcribe_audio(
     audio: UploadFile = File(...),
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    """Transcribe speech audio to text using Groq Whisper API."""
-    if not settings.GROQ_API_KEY or len(settings.GROQ_API_KEY) < 5:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured in server/.env")
-
+    """Transcribe speech asynchronously with the same bounded provider policy."""
+    if not settings.GROQ_API_KEY:
+        raise AIUnavailable('ai_not_configured')
+    audio_bytes = await audio.read()
+    if len(audio_bytes) < 100:
+        raise HTTPException(status_code=400, detail="Audio file is too small or empty")
+    response = await transport.request(
+        'groq_audio', 'https://api.groq.com/openai/v1/audio/transcriptions',
+        headers={"Authorization": "Bearer " + settings.GROQ_API_KEY},
+        files={"file": (audio.filename or "speech.webm", audio_bytes, audio.content_type or "audio/webm")},
+        data={"model": "whisper-large-v3", "language": "en", "response_format": "json"},
+    )
     try:
-        from groq import Groq
-
-        # Read uploaded audio into a temp file
-        audio_bytes = await audio.read()
-        if len(audio_bytes) < 100:
-            raise HTTPException(status_code=400, detail="Audio file is too small or empty")
-
-        suffix = ".webm"
-        if audio.content_type:
-            if "wav" in audio.content_type:
-                suffix = ".wav"
-            elif "mp4" in audio.content_type or "m4a" in audio.content_type:
-                suffix = ".m4a"
-            elif "ogg" in audio.content_type:
-                suffix = ".ogg"
-
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-        tmp.write(audio_bytes)
-        tmp.close()
-
-        try:
-            client = Groq(api_key=settings.GROQ_API_KEY)
-            with open(tmp.name, "rb") as f:
-                transcription = client.audio.transcriptions.create(
-                    file=(os.path.basename(tmp.name), f),
-                    model="whisper-large-v3",
-                    language="en",
-                    response_format="text"
-                )
-            text = transcription.strip() if isinstance(transcription, str) else str(transcription).strip()
-            return {"text": text}
-        finally:
-            os.unlink(tmp.name)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Whisper transcription error: {e}")
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+        text = response.json()["text"]
+        if not isinstance(text, str):
+            raise ValueError("Invalid transcript")
+    except (ValueError, KeyError, TypeError):
+        raise AIUnavailable('ai_invalid_response') from None
+    return {"text": text.strip()}

@@ -1,136 +1,99 @@
-import json
-import logging
 from typing import Dict, Any, List
-from app.config import settings
 from app.models.mentor import ChatResponse
-import uuid
+from app.models.ai_responses import MentorAdvice
+from app.services.ai_client import groq_json
 
-logger = logging.getLogger("studentpulse.mentor")
 
-SYSTEM_MENTOR_PERSONA = """You are 'PulseMentor', an elite Senior Staff Engineer and Tech Career Advisor at StudentPulse AI.
-Your mission is to provide structured, realistic, and highly actionable career guidance to college engineering students.
+SYSTEM_MENTOR_PERSONA = """You are 'PulseMentor', a warm, friendly, and practical Senior Staff Engineer & Tech Career Mentor at StudentPulse AI.
+Speak like an encouraging older-sibling / senior engineer mentoring a college student directly by their FIRST NAME.
 
-CRITICAL FORMATTING INSTRUCTIONS (STRICT):
-1. NEVER output a wall of dense text or unstructured paragraphs.
-2. Structure your entire response in clear, organized bullet points with bold section headers.
-3. Highlight all important terms, technologies, frameworks, and architecture patterns in **bold** (e.g. **FastAPI**, **Docker Multi-Stage**, **Redis Cache**, **B-Tree Indexing**, **STAR Method**).
-4. Organize every response into these 3 structured sections:
-   - 🎯 **Direct Recommendation**: 1-2 punchy bullet points directly answering the student's question.
-   - 📌 **Key Action Steps & Tech Stack**: Bulleted roadmap detailing exact tools, architecture patterns, and what to build/study.
-   - 💡 **Interview & Career Pro-Tip**: Concrete advice on how hiring managers evaluate this and how to explain it in interviews.
-5. Keep points concise, punchy, and easy to scan.
+CRITICAL COACHING RULES (STRICT):
+1. ALWAYS greet or address the student naturally by their first name (e.g., "Hey Alex," or "Great question, Alex!").
+2. NEVER give vague one-line advice like "Learn SQL" or "Study Docker". Whenever you recommend ANY skill or technology, you MUST specify:
+   - **Where to Learn (Resources):** Exact websites, docs, or courses (e.g., SQLBolt, Mode SQL Tutorial, PostgreSQL Docs, React.dev, Docker Get Started, PortSwigger Academy, roadmap.sh).
+   - **What Exact Topics to Study:** Specific concepts (e.g., for SQL: JOINs, CTEs, Window Functions, B-Tree Indexing, EXPLAIN ANALYZE, ACID Transactions).
+   - **Tools to Master:** Concrete hands-on developer tools (e.g., DBeaver / pgAdmin, Postman, Docker Compose, GitHub Actions, PyTest).
+   - **Recommended Certification:** Specific recognized credentials (e.g., HackerRank SQL (Advanced), AWS Certified Cloud Practitioner, Meta Front-End Developer, DeepLearning.AI, CKA).
+3. Ground your advice in the student's actual Profile skills, Resume skills, GitHub repos, Portfolio projects, and Target Roles.
+4. Keep formatting scannable with clean bullet points, bold section headers, and **bold** tech terms. Avoid dense walls of text.
 """
 
 async def generate_mentor_reply(
     user_message: str,
     profile: Dict[str, Any],
     history: List[Dict[str, str]],
-    conversation_id: str
+    conversation_id: str,
+    student_name: str = "there",
 ) -> ChatResponse:
     """
-    Generates a personalized career guidance response using Gemini Flash or fallback advisor.
+    Generates a warm, name-personalized career guidance response with exact learning
+    resources, subtopics, certifications, and tools to master.
     """
+    clean_name = (student_name or "there").split("(")[0].strip()
+    first_name = clean_name.split()[0] if clean_name else "there"
+
     skills = [f"{s.get('name')} ({s.get('proficiency')})" for s in profile.get("skills", [])]
-    projects = [f"{p.get('title')}: {p.get('description')}" for p in profile.get("projects", [])]
+    projects = [
+        f"{p.get('title')} [{', '.join(p.get('tech_stack', [])[:4])}]: {p.get('description')}"
+        for p in profile.get("projects", [])
+    ]
+    resume_skills = profile.get("resume_skills", [])
+    certifications = profile.get("certifications", [])
+    github_username = profile.get("github_username")
     target_roles = ", ".join(profile.get("target_roles", ["Full-Stack Developer"]))
     readiness = profile.get("readiness_score", 35.0)
 
     student_context = f"""
-Student Background:
-- Degree: {profile.get('education', {}).get('degree', 'Computer Science')} (Grad {profile.get('education', {}).get('grad_year', 2026)})
+Student Profile:
+- Student Name: {clean_name} (Call them '{first_name}' warmly!)
+- Degree: {profile.get('education', {}).get('degree', 'Computer Science')} (Grad {profile.get('education', {}).get('grad_year', 2026)}, CGPA: {profile.get('education', {}).get('cgpa', 'N/A')})
 - Target Roles: {target_roles}
-- Career Readiness Score: {readiness}%
-- Current Verified Skills: {', '.join(skills) if skills else 'None recorded yet'}
+- Composite Career Readiness Score: {readiness}%
+- Profile Skills: {', '.join(skills) if skills else 'None recorded yet'}
+- GitHub Handle: {github_username or 'Not connected'}
+- Resume-Detected Skills: {', '.join(resume_skills) if resume_skills else 'No resume uploaded yet'}
+- Certifications: {', '.join(certifications) if certifications else 'None recorded yet'}
 - Portfolio Projects: {'; '.join(projects) if projects else 'None recorded yet'}
 """
 
     default_follow_ups = [
-        "What project should I build next to boost my score?",
-        "How should I explain this in an interview?",
-        "Which missing skill should I tackle first?"
+        "Where should I learn SQL, which topics, tools & certifications?",
+        "Give me exact tools & certifications for my target role",
+        "Review my projects & tell me what to build next",
     ]
 
-    # Groq AI is mandatory
-    if not settings.GROQ_API_KEY or len(settings.GROQ_API_KEY) < 5:
-        return ChatResponse(
-            reply=(
-                "⚠️ **Groq AI is mandatory for PulseMentor.**\n\n"
-                "Please open `server/.env` in your backend and set your Groq API key on line 21:\n"
-                "```env\n"
-                "GROQ_API_KEY=gsk_your_groq_api_key_here\n"
-                "```\n"
-                "Once saved, restart the backend server or refresh to begin chatting with PulseMentor."
-            ),
-            conversation_id=conversation_id,
-            suggested_follow_ups=["Where do I find my Groq API key?"]
-        )
+    groq_messages = [
+        {
+            "role": "system",
+            "content": f"""{SYSTEM_MENTOR_PERSONA}
 
-    try:
-        from groq import AsyncGroq
-        groq_client = AsyncGroq(api_key=settings.GROQ_API_KEY)
-
-        groq_messages = [
-            {
-                "role": "system",
-                "content": f"""{SYSTEM_MENTOR_PERSONA}
-
-Current Student Context:
 {student_context}
 
-Respond strictly in well-structured bullet points, with bold section headers and **bold highlights** for all key technical terms. Avoid writing long dense paragraphs.
-Format your final output as valid JSON with:
+Keep the reply under 300 words and follow the student's requested length. Structure guidance for {first_name} with these sections when relevant:
+- 👋 **Friendly Guidance for {first_name}**
+- 📚 **Where to Learn & Exact Topics** (specific sites/docs + exact subtopics, never generic!)
+- 🛠️ **Tools to Master** (hands-on tools to install & practice)
+- 🏅 **Certifications Worth Doing** (real, credible certifications)
+- 🚀 **Next Step on StudentPulse** (connect to Roadmaps, Skill Quiz, or Action Plan)
+
+Format your final output strictly as valid JSON:
 {{
-  "reply": "<your beautifully organized markdown response using bullet points, section headers, and bold highlights>",
+  "reply": "<warm, structured markdown response using bullet points, bold headers, exact resources, topics, tools, and certifications>",
   "suggested_follow_ups": ["<Short question 1>", "<Short question 2>", "<Short question 3>"]
-}}"""
-            }
-        ]
+}}""",
+        }
+    ]
 
-        # Append last 4 messages from conversation history for context
-        if history:
-            for msg in history[-4:]:
-                r = "user" if msg.get("role") in ["user", "student"] else "assistant"
-                groq_messages.append({"role": r, "content": msg.get("content", "")})
+    if history:
+        for msg in history[-6:]:
+            r = "user" if msg.get("role") in ["user", "student"] else "assistant"
+            groq_messages.append({"role": r, "content": msg.get("content", "")})
 
-        groq_messages.append({"role": "user", "content": user_message})
+    groq_messages.append({"role": "user", "content": user_message})
 
-        models_to_try = [settings.GROQ_MODEL]
-        if "qwen/qwen3.8-27b" not in models_to_try:
-            models_to_try.append("qwen/qwen3.8-27b")
-        if "llama3-70b-8192" not in models_to_try:
-            models_to_try.append("llama3-70b-8192")
-
-        completion = None
-        last_err = None
-        for model_name in models_to_try:
-            try:
-                completion = await groq_client.chat.completions.create(
-                    model=model_name,
-                    messages=groq_messages,
-                    response_format={"type": "json_object"},
-                    temperature=0.6,
-                    max_tokens=800
-                )
-                if completion and completion.choices:
-                    break
-            except Exception as me:
-                last_err = me
-                continue
-
-        if not completion:
-            raise last_err
-
-        raw_json = completion.choices[0].message.content
-        parsed = json.loads(raw_json)
-        return ChatResponse(
-            reply=parsed.get("reply", "Here is your career guidance."),
-            conversation_id=conversation_id,
-            suggested_follow_ups=parsed.get("suggested_follow_ups", default_follow_ups)
-        )
-    except Exception as e:
-        logger.error(f"Groq mentor error: {e}")
-        return ChatResponse(
-            reply=f"⚠️ Groq API connection error: {str(e)}. Please check your `GROQ_API_KEY` in `server/.env`.",
-            conversation_id=conversation_id,
-            suggested_follow_ups=default_follow_ups
-        )
+    advice = await groq_json(groq_messages, MentorAdvice, temperature=.6, max_tokens=1200)
+    return ChatResponse(
+        reply=advice.reply,
+        conversation_id=conversation_id,
+        suggested_follow_ups=advice.suggested_follow_ups or default_follow_ups,
+    )

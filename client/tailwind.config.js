@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
@@ -32,16 +33,50 @@ export default {
           800: '#1E293B',
           900: '#0F172A',
           950: '#0A1128',
-        }
+        },
+        // Semantic token bindings (dark-mode ready via CSS variables)
+        surface: {
+          DEFAULT: 'var(--color-surface)',
+          subtle: 'var(--color-surface-subtle)',
+          muted: 'var(--color-surface-muted)',
+          canvas: 'var(--color-bg-canvas)',
+        },
+        ink: {
+          primary: 'var(--color-text-primary)',
+          secondary: 'var(--color-text-secondary)',
+          muted: 'var(--color-text-muted)',
+        },
+        line: {
+          DEFAULT: 'var(--color-border)',
+          strong: 'var(--color-border-strong)',
+        },
       },
       fontFamily: {
-        sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+      },
+      fontSize: {
+        'page-title': ['1.875rem', { lineHeight: '2.25rem', letterSpacing: '-0.025em', fontWeight: '800' }],
+        'section-title': ['1.125rem', { lineHeight: '1.625rem', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'stat-value': ['1.75rem', { lineHeight: '2.125rem', letterSpacing: '-0.025em', fontWeight: '800' }],
+      },
+      borderRadius: {
+        card: 'var(--radius-card)',
+        control: 'var(--radius-control)',
+        pill: 'var(--radius-pill)',
+      },
+      maxWidth: {
+        page: '1200px',
       },
       boxShadow: {
-        'soft': '0 2px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -2px rgba(0, 0, 0, 0.03)',
-        'premium': '0 10px 25px -5px rgba(6, 78, 59, 0.08), 0 8px 10px -6px rgba(6, 78, 59, 0.04)',
-      }
+        soft: 'var(--shadow-soft)',
+        card: 'var(--shadow-card)',
+        premium: 'var(--shadow-elevated)',
+      },
+      transitionDuration: {
+        fast: '150ms',
+      },
     },
   },
   plugins: [],
-}
+};

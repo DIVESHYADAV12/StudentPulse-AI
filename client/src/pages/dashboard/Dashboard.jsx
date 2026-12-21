@@ -1,18 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
-import { 
-  Sparkles, 
-  Target, 
-  Code2, 
-  FolderGit2, 
-  Github, 
-  ArrowRight, 
-  TrendingUp, 
-  CheckCircle2, 
+import { PageContainer } from '../../components/layout/PageContainer';
+import {
+  PageHeader,
+  Card,
+  Badge,
+  Button,
+  SectionTitle,
+  EmptyState,
+  DashboardSkeleton,
+} from '../../components/ui';
+import {
+  Sparkles,
+  Target,
+  Code2,
+  FolderGit2,
+  Github,
+  ArrowRight,
   AlertTriangle,
   Lightbulb,
-  Compass
+  Compass,
+  RefreshCw,
+  ArrowUpRight,
+  CircleDot,
+  Layers,
 } from 'lucide-react';
 import {
   Radar,
@@ -20,12 +32,128 @@ import {
   PolarGrid,
   PolarAngleAxis,
   PolarRadiusAxis,
-  ResponsiveContainer
+  ResponsiveContainer,
+  Tooltip,
 } from 'recharts';
+
+const IMPORTANCE_ORDER = { critical: 0, important: 1, bonus: 2 };
+
+const getScoreBand = (val) => {
+  if (val >= 70) {
+    return {
+      stroke: '#059669',
+      track: '#D1FAE5',
+      badgeVariant: 'forest',
+      label: 'Interview Ready',
+    };
+  }
+  if (val >= 40) {
+    return {
+      stroke: '#D97706',
+      track: '#FEF3C7',
+      badgeVariant: 'amber',
+      label: 'Developing Competence',
+    };
+  }
+  return {
+    stroke: '#E11D48',
+    track: '#FFE4E6',
+    badgeVariant: 'danger',
+    label: 'Foundational Stage',
+  };
+};
+
+const ReadinessRing = ({ score }) => {
+  const [animatedScore, setAnimatedScore] = useState(0);
+  const clamped = Math.max(0, Math.min(100, score));
+  const band = getScoreBand(clamped);
+
+  const size = 176;
+  const strokeWidth = 12;
+  const center = size / 2;
+  const radius = center - strokeWidth - 6;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (animatedScore / 100) * circumference;
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      setAnimatedScore(clamped);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [clamped]);
+
+  // 80% target tick mark clockwise from 12 o'clock (288 deg)
+  const targetAngleDeg = 0.8 * 360;
+
+  return (
+    <div className="my-4 flex flex-col items-center justify-center">
+      <div className="relative w-44 h-44 flex items-center justify-center">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="overflow-visible"
+          role="img"
+          aria-label={`Career readiness score ${clamped} percent, target 80 percent`}
+        >
+          {/* Background track */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="#ECE6DC"
+            strokeWidth={strokeWidth}
+          />
+          {/* Progress arc starting at 12 o'clock */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke={band.stroke}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            transform={`rotate(-90 ${center} ${center})`}
+            style={{ transition: 'stroke-dashoffset 850ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+          />
+          {/* 80% Target Tick Mark */}
+          <g transform={`rotate(${targetAngleDeg} ${center} ${center})`}>
+            <line
+              x1={center}
+              y1={center - radius - strokeWidth / 2 - 4}
+              x2={center}
+              y2={center - radius + strokeWidth / 2 + 4}
+              stroke="#0F172A"
+              strokeWidth={2.5}
+              strokeLinecap="round"
+            />
+          </g>
+        </svg>
+
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+          <span className="text-4xl font-black text-ink-primary tracking-tight tabular-nums">
+            {clamped}%
+          </span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted mt-0.5">
+            Benchmark
+          </span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 text-[11px] text-ink-muted font-medium mt-1">
+        <span className="inline-block w-2.5 h-0.5 bg-ink-primary rounded-full" aria-hidden="true" />
+        <span>80% target threshold</span>
+      </div>
+    </div>
+  );
+};
 
 export const Dashboard = () => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     fetchDashboardData();
@@ -34,258 +162,527 @@ export const Dashboard = () => {
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
+      setError('');
       const res = await api.get('/dashboard/overview');
       setData(res.data);
     } catch (err) {
-      console.error("Failed to load dashboard data", err);
+      console.error('Failed to load dashboard data', err);
+      setError('Unable to load your readiness metrics right now. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
   };
 
+  const score = Math.round(data?.readiness_score || 0);
+  const scoreBand = getScoreBand(score);
+  const activeRole = data?.latest_analysis?.target_role || data?.target_roles?.[0] || 'Full-Stack Developer';
+
+  // Single source of truth for gaps & matched skills
+  const analyzedSkills = data?.latest_analysis?.analyzed_skills || [];
+  const matchedSkills = useMemo(
+    () => analyzedSkills.filter((s) => s.status !== 'missing'),
+    [analyzedSkills]
+  );
+  const missingSkills = useMemo(
+    () =>
+      analyzedSkills
+        .filter((s) => s.status === 'missing')
+        .sort(
+          (a, b) =>
+            (IMPORTANCE_ORDER[a.importance] ?? 9) - (IMPORTANCE_ORDER[b.importance] ?? 9)
+        ),
+    [analyzedSkills]
+  );
+
+  const totalRequired = matchedSkills.length + missingSkills.length;
+  const matchPercentage = totalRequired > 0 ? Math.round((matchedSkills.length / totalRequired) * 100) : 0;
+
+  // Actual backend portfolio calculation: +5% per project up to +15% max
+  const projectsCount = data?.projects_count || 0;
+  const projectBonus = Math.min(projectsCount * 5, 15);
+
+  // Unified headline & AI suggestions derived from the exact same gap list
+  const gapNames = missingSkills.map((s) => s.name);
+  const headlineSummary = useMemo(() => {
+    if (!data?.latest_analysis) {
+      return 'Complete your profile skills and project portfolio to boost readiness.';
+    }
+    if (missingSkills.length === 0) {
+      return `You match all ${totalRequired} core requirements for ${activeRole}. Keep sharpening depth through mock interviews and projects.`;
+    }
+    return `You match ${matchedSkills.length} of ${totalRequired} core skills for ${activeRole}. Closing gaps in ${gapNames.join(', ')} will give you the strongest boost.`;
+  }, [data, missingSkills.length, matchedSkills.length, totalRequired, activeRole, gapNames]);
+
+  const structuredSuggestions = useMemo(() => {
+    if (!data) return [];
+    const items = [];
+
+    if (missingSkills.length > 0) {
+      const criticalGaps = missingSkills.filter((s) => s.importance === 'critical');
+      const gapList = (criticalGaps.length > 0 ? criticalGaps : missingSkills)
+        .map((s) => s.name)
+        .join(', ');
+      items.push({
+        id: 'gaps',
+        icon: Target,
+        priority: criticalGaps.length > 0 ? 'Critical' : 'Important',
+        priorityVariant: criticalGaps.length > 0 ? 'danger' : 'amber',
+        text: `Close ${missingSkills.length} ${activeRole} skill gap${missingSkills.length > 1 ? 's' : ''}: prioritize ${gapList}.`,
+        to: '/skill-gap',
+      });
+    }
+
+    if (projectsCount < 3) {
+      const remainingBonus = 15 - projectBonus;
+      items.push({
+        id: 'projects',
+        icon: FolderGit2,
+        priority: projectsCount === 0 ? 'High Impact' : 'Recommended',
+        priorityVariant: projectsCount === 0 ? 'amber' : 'forest',
+        text:
+          projectsCount === 0
+            ? 'Add a portfolio project to unlock +5% readiness per project (up to +15%).'
+            : `Add ${3 - projectsCount} more portfolio project${3 - projectsCount > 1 ? 's' : ''} to unlock the remaining +${remainingBonus}% portfolio bonus.`,
+        to: '/profile',
+      });
+    }
+
+    if (!data.github_connected) {
+      items.push({
+        id: 'github',
+        icon: Github,
+        priority: 'Quick Win',
+        priorityVariant: 'info',
+        text: 'Connect your public GitHub username to verify repositories and import detected tools.',
+        to: '/profile',
+      });
+    }
+
+    if ((data.skills_count || 0) < 5) {
+      items.push({
+        id: 'skills',
+        icon: Code2,
+        priority: 'Profile',
+        priorityVariant: 'neutral',
+        text: 'Add more verified technical skills to improve role benchmarking accuracy.',
+        to: '/profile',
+      });
+    }
+
+    if (items.length === 0) {
+      items.push({
+        id: 'interview',
+        icon: Sparkles,
+        priority: 'Next Step',
+        priorityVariant: 'forest',
+        text: `Run a live mock interview for ${activeRole} to validate your readiness under pressure.`,
+        to: '/interview-prep',
+      });
+    }
+
+    return items;
+  }, [data, missingSkills, activeRole, projectsCount, projectBonus]);
+
   if (loading) {
+    return <DashboardSkeleton />;
+  }
+
+  if (error) {
     return (
-      <div className="min-h-[65vh] flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-2xl bg-forest-900 flex items-center justify-center animate-spin mb-4 shadow-premium">
-          <Sparkles className="w-6 h-6 text-forest-300" />
-        </div>
-        <p className="text-sm font-semibold text-navy-800">Calculating readiness metrics...</p>
-      </div>
+      <PageContainer className="py-10">
+        <Card className="max-w-lg mx-auto">
+          <EmptyState
+            icon={AlertTriangle}
+            title="Could not load dashboard"
+            description={error}
+            action={
+              <Button onClick={fetchDashboardData} size="sm">
+                <RefreshCw className="w-4 h-4" /> Retry
+              </Button>
+            }
+          />
+        </Card>
+      </PageContainer>
     );
   }
 
-  const score = Math.round(data?.readiness_score || 0);
-
-  // Score tier color
-  const getScoreColor = (val) => {
-    if (val >= 75) return { text: 'text-forest-700', bg: 'bg-forest-50', border: 'border-forest-300', label: 'Interview Ready' };
-    if (val >= 45) return { text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-300', label: 'Developing Competence' };
-    return { text: 'text-rose-700', bg: 'bg-rose-50', border: 'border-rose-300', label: 'Foundational Stage' };
-  };
-
-  const scoreTier = getScoreColor(score);
-
   return (
-    <div className="space-y-8 max-w-7xl mx-auto pb-12">
-      {/* Top Banner / Welcome */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-cream-200/80 gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-forest-100 text-forest-800 text-xs font-bold mb-2">
-            <Sparkles className="w-3.5 h-3.5" /> Live Career Readiness Telemetry
-          </div>
-          <h1 className="text-3xl font-extrabold text-navy-950 tracking-tight">
-            Student Command Dashboard
-          </h1>
-          <p className="text-sm text-navy-800/70 mt-1">
-            Tracking your progress toward: <span className="font-bold text-forest-800">{data?.target_roles?.join(', ')}</span>
-          </p>
-        </div>
+    <PageContainer className="py-6 sm:py-8 space-y-8">
+      <PageHeader
+        eyebrow="Live Career Readiness Telemetry"
+        eyebrowIcon={Sparkles}
+        title="Student Command Dashboard"
+        subtitle={
+          <>
+            Tracking your progress toward:{' '}
+            <span className="font-bold text-forest-800">
+              {data?.target_roles?.join(', ') || activeRole}
+            </span>
+          </>
+        }
+        action={
+          <Button to="/skill-gap" size="md">
+            <Target className="w-4 h-4" aria-hidden="true" />
+            Run Skill Gap Analysis
+          </Button>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Link to="/skill-gap" className="btn-primary text-xs py-2.5">
-            <Target className="w-4 h-4" /> Run Skill Gap Analysis
-          </Link>
-        </div>
-      </div>
-
-      {/* Row 1: The Core Readiness Dial & Key Stats */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Main Readiness Gauge Card */}
-        <div className="card-premium lg:col-span-1 flex flex-col justify-between relative overflow-hidden bg-gradient-to-br from-white to-cream-50/50">
+      {/* Row 1: Readiness Gauge + 3-column Stats + AI Suggestions */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+        {/* Readiness Ring Card */}
+        <Card variant="tinted" className="flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-xs font-bold uppercase tracking-wider text-navy-800/70">Career Readiness</span>
-              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${scoreTier.bg} ${scoreTier.text} ${scoreTier.border}`}>
-                {scoreTier.label}
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                Career Readiness
               </span>
+              <Badge variant={scoreBand.badgeVariant} size="sm">
+                {scoreBand.label}
+              </Badge>
             </div>
 
-            {/* Circular Display */}
-            <div className="my-6 flex flex-col items-center justify-center text-center">
-              <div className="relative w-40 h-40 rounded-full border-8 border-cream-200 flex items-center justify-center shadow-inner bg-white">
-                <div 
-                  className="absolute inset-0 rounded-full border-8 border-forest-600 border-t-transparent transition-all duration-1000"
-                  style={{ transform: `rotate(${(score / 100) * 360}deg)` }}
-                />
-                <div className="flex flex-col items-center">
-                  <span className="text-5xl font-black text-navy-950 tracking-tighter">{score}%</span>
-                  <span className="text-[11px] font-bold uppercase text-navy-800/50 mt-0.5">Benchmark</span>
-                </div>
-              </div>
-            </div>
+            <ReadinessRing score={score} />
 
-            <p className="text-xs text-navy-800/75 text-center leading-relaxed px-4">
-              {data?.latest_analysis?.ai_summary || "Complete your profile skills and project portfolio to boost readiness."}
+            <p className="text-xs text-ink-secondary text-center leading-relaxed px-2 mt-2">
+              {headlineSummary}
             </p>
           </div>
 
-          <div className="pt-4 mt-6 border-t border-cream-200/80 flex items-center justify-between text-xs">
-            <span className="text-navy-800/60 font-medium">Target Threshold: 80%</span>
-            <Link to="/action-plan" className="font-bold text-forest-700 hover:underline flex items-center gap-1">
-              View Sprints <ArrowRight className="w-3.5 h-3.5" />
+          <div className="pt-4 mt-5 border-t border-line flex items-center justify-between text-xs">
+            <span className="text-ink-muted font-medium">Target: 80%</span>
+            <Link
+              to="/action-plan"
+              className="font-semibold text-forest-800 hover:text-forest-950 hover:underline inline-flex items-center gap-1 transition-colors duration-150"
+            >
+              View Sprints <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           </div>
-        </div>
+        </Card>
 
-        {/* 4 Quick Stat Tiles */}
-        <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Tile 1: Skills Count */}
-          <div className="card-premium p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-forest-50 border border-forest-200 text-forest-700 flex items-center justify-center shrink-0">
-              <Code2 className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-navy-800/60">Verified Skills</p>
-              <h3 className="text-2xl font-black text-navy-950 mt-0.5">{data?.skills_count || 0}</h3>
-              <Link to="/profile" className="text-xs font-semibold text-forest-700 hover:underline mt-1 inline-block">
-                Manage skills →
-              </Link>
-            </div>
-          </div>
-
-          {/* Tile 2: Projects Built */}
-          <div className="card-premium p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-forest-50 border border-forest-200 text-forest-700 flex items-center justify-center shrink-0">
-              <FolderGit2 className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-navy-800/60">Portfolio Projects</p>
-              <h3 className="text-2xl font-black text-navy-950 mt-0.5">{data?.projects_count || 0}</h3>
-              <p className="text-xs text-navy-800/60 mt-1">
-                {data?.projects_count > 0 ? '+15% readiness bonus' : 'Add 1 project for bonus'}
-              </p>
-            </div>
-          </div>
-
-          {/* Tile 3: GitHub Connected */}
-          <div className="card-premium p-5 flex items-center gap-4">
-            <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${
-              data?.github_connected 
-                ? 'bg-forest-50 border-forest-200 text-forest-700' 
-                : 'bg-amber-50 border-amber-200 text-amber-700'
-            }`}>
-              <Github className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-navy-800/60">GitHub Sync</p>
-              <h3 className="text-sm font-bold text-navy-950 mt-0.5">
-                {data?.github_connected ? 'Connected & Verified' : 'Not Connected'}
-              </h3>
-              <Link to="/profile" className="text-xs font-semibold text-forest-700 hover:underline mt-1 inline-block">
-                {data?.github_connected ? 'Re-sync code →' : 'Connect username →'}
-              </Link>
-            </div>
-          </div>
-
-          {/* Tile 4: Missing Skills */}
-          <div className="card-premium p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-navy-800/60">Gaps in Target Role</p>
-              <h3 className="text-2xl font-black text-navy-950 mt-0.5">
-                {data?.latest_analysis?.missing_skills_count || 0} Missing
-              </h3>
-              <Link to="/skill-gap" className="text-xs font-semibold text-amber-700 hover:underline mt-1 inline-block">
-                View missing skills →
-              </Link>
-            </div>
-          </div>
-
-          {/* High-Impact AI Recommendations Card (spans 2 cols) */}
-          <div className="card-premium sm:col-span-2 p-5 bg-cream-50/70 border border-cream-200">
-            <div className="flex items-center gap-2 mb-3">
-              <Lightbulb className="w-4 h-4 text-amber-600" />
-              <h4 className="text-xs font-bold uppercase tracking-wider text-navy-900">
-                Actionable AI Suggestions
-              </h4>
-            </div>
-            <div className="space-y-2">
-              {data?.quick_recommendations?.map((rec, i) => (
-                <div key={i} className="flex items-start gap-2.5 text-xs text-navy-800">
-                  <span className="w-1.5 h-1.5 rounded-full bg-forest-600 mt-1.5 shrink-0" />
-                  <span>{rec}</span>
+        {/* Right Side: Aligned 3-column Stat Grid + Suggestions */}
+        <div className="lg:col-span-2 flex flex-col gap-5">
+          {/* 3-Column KPI Grid (collapses to 1 column on mobile) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Stat 1: Verified Skills */}
+            <Card padding="p-5" interactive className="flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  Verified Skills
+                </span>
+                <div className="w-9 h-9 rounded-control bg-forest-50 border border-forest-200 text-forest-800 flex items-center justify-center shrink-0">
+                  <Code2 className="w-4 h-4" aria-hidden="true" />
                 </div>
-              ))}
-            </div>
+              </div>
+              <div>
+                <p className="text-stat-value text-ink-primary tabular-nums">
+                  {data?.skills_count || 0}
+                </p>
+                <Link
+                  to="/profile"
+                  className="text-xs font-semibold text-forest-800 hover:text-forest-950 hover:underline mt-2 inline-flex items-center gap-1"
+                >
+                  Manage skills <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+            </Card>
+
+            {/* Stat 2: Portfolio Projects */}
+            <Card padding="p-5" interactive className="flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  Portfolio Projects
+                </span>
+                <div className="w-9 h-9 rounded-control bg-forest-50 border border-forest-200 text-forest-800 flex items-center justify-center shrink-0">
+                  <FolderGit2 className="w-4 h-4" aria-hidden="true" />
+                </div>
+              </div>
+              <div>
+                <div className="flex items-baseline gap-2">
+                  <p className="text-stat-value text-ink-primary tabular-nums">{projectsCount}</p>
+                  <span className="text-xs font-semibold text-forest-800">
+                    {projectsCount > 0 ? `+${projectBonus}% bonus` : '+0% bonus'}
+                  </span>
+                </div>
+                <Link
+                  to="/profile"
+                  className="text-xs font-semibold text-forest-800 hover:text-forest-950 hover:underline mt-2 inline-flex items-center gap-1"
+                >
+                  {projectsCount >= 3 ? 'View portfolio' : 'Add projects (max +15%)'}{' '}
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+            </Card>
+
+            {/* Stat 3: Gaps in Target Role */}
+            <Card padding="p-5" interactive className="flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  Gaps in Target Role
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-control border flex items-center justify-center shrink-0 ${
+                    missingSkills.length > 0
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-forest-50 border-forest-200 text-forest-800'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                </div>
+              </div>
+              <div>
+                <p className="text-stat-value text-ink-primary tabular-nums">
+                  {missingSkills.length}{' '}
+                  <span className="text-sm font-bold text-ink-muted">Missing</span>
+                </p>
+                <Link
+                  to="/skill-gap"
+                  className="text-xs font-semibold text-forest-800 hover:text-forest-950 hover:underline mt-2 inline-flex items-center gap-1"
+                >
+                  View missing skills <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+            </Card>
+          </div>
+
+          {/* Row inside Right Column: GitHub Sync + Actionable AI Suggestions (3-col grid) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1">
+            {/* GitHub Sync Tile */}
+            <Card padding="p-5" interactive className="flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  GitHub Sync
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-control border flex items-center justify-center shrink-0 ${
+                    data?.github_connected
+                      ? 'bg-forest-50 border-forest-200 text-forest-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <Github className="w-4 h-4" aria-hidden="true" />
+                </div>
+              </div>
+              <div>
+                <p className="text-base font-extrabold text-ink-primary">
+                  {data?.github_connected ? 'Connected' : 'Not Connected'}
+                </p>
+                <p className="text-[11px] text-ink-muted mt-0.5">
+                  {data?.github_connected ? 'Repos verified on profile' : 'Sync repos & tools'}
+                </p>
+                <Link
+                  to="/profile"
+                  className="text-xs font-semibold text-forest-800 hover:text-forest-950 hover:underline mt-2.5 inline-flex items-center gap-1"
+                >
+                  {data?.github_connected ? 'Re-sync GitHub' : 'Connect username'}{' '}
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              </div>
+            </Card>
+
+            {/* Actionable AI Suggestions List */}
+            <Card variant="tinted" padding="p-5" className="md:col-span-2 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-ink-primary">
+                      Actionable AI Suggestions
+                    </h2>
+                  </div>
+                  <span className="text-[11px] font-semibold text-ink-muted">
+                    {structuredSuggestions.length} item{structuredSuggestions.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                <ul className="space-y-2.5">
+                  {structuredSuggestions.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <li key={item.id}>
+                        <Link
+                          to={item.to}
+                          className="group flex items-start justify-between gap-3 p-2.5 rounded-control bg-surface border border-line hover:border-forest-300 transition-all duration-150"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <Icon
+                              className="w-4 h-4 text-forest-700 mt-0.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs text-ink-primary leading-relaxed font-medium">
+                              {item.text}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Badge variant={item.priorityVariant} size="xs">
+                              {item.priority}
+                            </Badge>
+                            <ArrowUpRight
+                              className="w-3.5 h-3.5 text-ink-muted group-hover:text-forest-800 transition-colors"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </Card>
           </div>
         </div>
       </div>
 
-      {/* Row 2: Radar Chart & AI Skill Gap Snapshot */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Composite Readiness Breakdown ("Explain My Score") */}
+      {data?.readiness_breakdown?.length > 0 && (
+        <Card>
+          <SectionTitle
+            icon={Layers}
+            title="Composite Readiness Breakdown"
+            subtitle="Transparent score across all 5 student evidence pillars (total 100 pts)"
+            rightSlot={
+              <Badge variant={scoreBand.badgeVariant} size="sm">
+                {score} / 100 pts
+              </Badge>
+            }
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            {data.readiness_breakdown.map((pillar) => {
+              const pct =
+                pillar.max_points > 0
+                  ? Math.min(100, Math.round((pillar.earned / pillar.max_points) * 100))
+                  : 0;
+              return (
+                <div
+                  key={pillar.key}
+                  className="p-3.5 rounded-control bg-surface-subtle border border-line flex flex-col justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-ink-primary">{pillar.label}</span>
+                      <span className="text-xs font-extrabold text-forest-800 tabular-nums shrink-0">
+                        {pillar.earned}/{pillar.max_points}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-pill bg-cream-200 overflow-hidden mt-2">
+                      <div
+                        className="h-full bg-forest-700 rounded-pill transition-all duration-700"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-snug">{pillar.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Row 2: Equal-height Radar Chart & Active Role Alignment */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Domain Competency Radar */}
-        <div className="card-premium">
-          <div className="flex items-center justify-between pb-4 mb-4 border-b border-cream-200/80">
-            <div className="flex items-center gap-2">
-              <Compass className="w-5 h-5 text-forest-700" />
-              <h2 className="text-lg font-bold text-navy-950">Competency Radar</h2>
-            </div>
-            <span className="text-xs font-semibold text-navy-800/50">Across 5 Pillars</span>
-          </div>
-
-          <div className="w-full h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart cx="50%" cy="50%" outerRadius="80%" data={data?.radar_data || []}>
-                <PolarGrid stroke="#E2E8F0" />
-                <PolarAngleAxis 
-                  dataKey="domain" 
-                  tick={{ fill: '#1E293B', fontSize: 12, fontWeight: 600 }} 
-                />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} stroke="#94A3B8" />
-                <Radar
-                  name="Proficiency"
-                  dataKey="score"
-                  stroke="#059669"
-                  fill="#10B981"
-                  fillOpacity={0.45}
-                />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="text-[11px] text-center text-navy-800/60 mt-2">
-            Higher coverage across the polygon indicates well-rounded full-stack readiness.
-          </p>
-        </div>
-
-        {/* Target Role Breakdown Snippet */}
-        <div className="card-premium flex flex-col justify-between">
+        <Card className="flex flex-col justify-between h-full">
           <div>
-            <div className="flex items-center justify-between pb-4 mb-4 border-b border-cream-200/80">
-              <div className="flex items-center gap-2">
-                <Target className="w-5 h-5 text-forest-700" />
-                <h2 className="text-lg font-bold text-navy-950">Active Role Alignment</h2>
-              </div>
-              <span className="badge-forest">
-                {data?.latest_analysis?.target_role || "Full-Stack Developer"}
-              </span>
-            </div>
+            <SectionTitle
+              icon={Compass}
+              title="Competency Radar"
+              subtitle="Skill coverage across 5 engineering pillars"
+              rightSlot={<Badge variant="cream" size="xs">5 Pillars</Badge>}
+            />
 
-            <div className="space-y-4">
+            <div className="w-full h-72 sm:h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart
+                  cx="50%"
+                  cy="50%"
+                  outerRadius="68%"
+                  data={data?.radar_data || []}
+                  margin={{ top: 12, right: 24, bottom: 12, left: 24 }}
+                >
+                  <PolarGrid stroke="#DFD7C7" />
+                  <PolarAngleAxis
+                    dataKey="domain"
+                    tick={{ fill: '#1E293B', fontSize: 11, fontWeight: 600 }}
+                  />
+                  <PolarRadiusAxis
+                    angle={30}
+                    domain={[0, 100]}
+                    tick={{ fill: '#64748B', fontSize: 10 }}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#ECE6DC',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Radar
+                    name="Proficiency"
+                    dataKey="score"
+                    stroke="#047857"
+                    strokeWidth={2}
+                    fill="#10B981"
+                    fillOpacity={0.35}
+                  />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-center text-ink-muted pt-3 border-t border-line">
+            Higher coverage across the polygon indicates well-rounded role readiness.
+          </p>
+        </Card>
+
+        {/* Active Role Alignment */}
+        <Card className="flex flex-col justify-between h-full">
+          <div>
+            <SectionTitle
+              icon={Target}
+              title="Active Role Alignment"
+              subtitle="Required skills match & priority focus"
+              rightSlot={<Badge variant="forest">{activeRole}</Badge>}
+            />
+
+            <div className="space-y-5">
               <div>
-                <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                  <span className="text-navy-900">Core Skill Match</span>
-                  <span className="text-forest-800">
-                    {data?.latest_analysis?.matched_skills_count || 0} / {(data?.latest_analysis?.matched_skills_count || 0) + (data?.latest_analysis?.missing_skills_count || 0)} Required
+                <div className="flex items-center justify-between text-xs font-bold mb-2">
+                  <span className="text-ink-primary">Core Skill Match</span>
+                  <span className="text-forest-800 tabular-nums">
+                    {matchedSkills.length} / {totalRequired} Required ({matchPercentage}%)
                   </span>
                 </div>
-                <div className="w-full h-2.5 rounded-full bg-cream-200 overflow-hidden">
-                  <div 
-                    className="h-full bg-forest-600 rounded-full transition-all duration-700"
-                    style={{ width: `${score}%` }}
+                <div className="w-full h-2.5 rounded-pill bg-surface-muted overflow-hidden border border-line">
+                  <div
+                    className="h-full bg-forest-700 rounded-pill transition-all duration-700"
+                    style={{ width: `${matchPercentage}%` }}
                   />
                 </div>
               </div>
 
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-navy-800 mb-2">
-                  Immediate Priority Actions:
-                </h4>
-                <div className="space-y-2">
-                  {data?.latest_analysis?.priority_action_items?.map((item, i) => (
-                    <div key={i} className="flex items-start gap-2.5 p-3 rounded-xl bg-cream-50/80 border border-cream-200/80 text-xs text-navy-900">
-                      <CheckCircle2 className="w-4 h-4 text-forest-600 mt-0.5 shrink-0" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2.5">
+                  Immediate Priority Actions
+                </h3>
+                <div className="space-y-2.5">
+                  {(missingSkills.length > 0
+                    ? [
+                        `Prioritize closing ${missingSkills.length} missing requirement${missingSkills.length > 1 ? 's' : ''}: ${gapNames.join(', ')}.`,
+                        ...(data?.latest_analysis?.priority_action_items?.slice(1) || []),
+                      ]
+                    : data?.latest_analysis?.priority_action_items || []
+                  ).map((item, i) => (
+                    <div
+                      key={i}
+                      className="flex items-start gap-2.5 p-3 rounded-control bg-surface-subtle border border-line text-xs text-ink-primary leading-relaxed"
+                    >
+                      <CircleDot
+                        className="w-4 h-4 text-forest-700 mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span>{item}</span>
                     </div>
                   ))}
@@ -294,14 +691,17 @@ export const Dashboard = () => {
             </div>
           </div>
 
-          <div className="pt-4 mt-6 border-t border-cream-200 flex items-center justify-between">
-            <span className="text-xs text-navy-800/60 font-medium">Want full gap breakdown?</span>
-            <Link to="/skill-gap" className="btn-secondary text-xs py-2 px-3.5">
-              Open Skill Gap Analyzer →
-            </Link>
+          <div className="pt-4 mt-6 border-t border-line flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-ink-muted font-medium">
+              Want the full competency breakdown?
+            </span>
+            <Button to="/skill-gap" variant="secondary" size="sm">
+              Open Skill Gap Analyzer
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Button>
           </div>
-        </div>
+        </Card>
       </div>
-    </div>
+    </PageContainer>
   );
 };

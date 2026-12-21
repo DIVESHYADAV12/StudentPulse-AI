@@ -123,6 +123,10 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
                     is_fork=bool(repo.get("fork", False))
                 ))
 
+            # Git is inherently used across synced GitHub repositories
+            if repo_summaries:
+                detected_skills.add("Git")
+
             # Calculate top languages ordered by occurrence
             lang_counts = Counter(languages)
             top_languages = [lang for lang, _ in lang_counts.most_common(6)]

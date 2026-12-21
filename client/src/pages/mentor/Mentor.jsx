@@ -2,252 +2,477 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
-import { 
-  Bot, 
-  Send, 
-  User, 
-  RotateCcw, 
-  Lightbulb, 
+import { PageContainer } from '../../components/layout/PageContainer';
+import {
+  PageHeader,
+  Badge,
+  Button,
+  ConfirmDialog,
+  useToast,
+} from '../../components/ui';
+import {
+  Bot,
+  Send,
+  User,
+  RotateCcw,
+  Lightbulb,
   Zap,
-  AlertCircle
+  AlertCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 const SUGGESTED_CHIPS = [
-  "What project should I build next to improve my score?",
-  "What are the biggest gaps in my current profile?",
-  "How should I explain my projects in a technical interview?",
-  "Recommend resources to learn Docker & Cloud deployment"
+  'Where should I learn SQL, which topics, tools & certifications?',
+  'What tools & certifications should I master for my target role?',
+  'Check my GitHub & profile gaps and build a study plan',
+  'How should I explain my projects in a technical interview?',
 ];
+
+const formatTime = (date) => {
+  try {
+    return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+};
+
+const CodeBlock = ({ inline, className, children, ...props }) => {
+  const { showToast } = useToast();
+  const [copied, setCopied] = useState(false);
+  const codeText = String(children).replace(/\n$/, '');
+  const isBlock = !inline && (className?.includes('language-') || codeText.includes('\n'));
+
+  if (!isBlock) {
+    return (
+      <code
+        className="px-1.5 py-0.5 rounded bg-surface-muted text-forest-900 font-mono text-[12px] border border-line"
+        {...props}
+      >
+        {children}
+      </code>
+    );
+  }
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(codeText);
+      setCopied(true);
+      showToast({ message: 'Code snippet copied to clipboard.', type: 'info', duration: 2200 });
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      showToast({ message: 'Could not copy code snippet.', type: 'error' });
+    }
+  };
+
+  return (
+    <div className="my-2.5 rounded-control overflow-hidden border border-navy-800/30 bg-navy-950 text-slate-100">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-navy-900 border-b border-white/10 text-[11px] text-slate-300">
+        <span className="font-mono uppercase tracking-wider">
+          {className ? className.replace('language-', '') : 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label="Copy code block"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors"
+        >
+          {copied ? (
+            <>
+              <Check className="w-3 h-3 text-forest-300" aria-hidden="true" /> Copied
+            </>
+          ) : (
+            <>
+              <Copy className="w-3 h-3" aria-hidden="true" /> Copy
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="p-3 overflow-x-auto text-xs leading-relaxed font-mono">
+        <code {...props}>{children}</code>
+      </pre>
+    </div>
+  );
+};
+
+const MARKDOWN_COMPONENTS = {
+  code: CodeBlock,
+  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
+  ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
+  li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+  strong: ({ children }) => <strong className="font-bold">{children}</strong>,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="underline font-semibold hover:opacity-80"
+    >
+      {children}
+    </a>
+  ),
+  h1: ({ children }) => <h3 className="text-base font-bold mt-2 mb-1">{children}</h3>,
+  h2: ({ children }) => <h4 className="text-sm font-bold mt-2 mb-1">{children}</h4>,
+  h3: ({ children }) => <h5 className="text-sm font-semibold mt-1.5 mb-1">{children}</h5>,
+};
 
 export const Mentor = () => {
   const { user } = useAuth();
+  const firstName = (user?.full_name || 'there').split('(')[0].trim().split(' ')[0] || 'there';
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [retrySeconds, setRetrySeconds] = useState(0);
+  useEffect(() => {
+    const update = () => setRetrySeconds(Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000)));
+    update();
+    if (!retryUntil) return undefined;
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryUntil]);
+
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
       role: 'assistant',
-      content: `Hello ${user?.full_name?.split(' ')[0] || 'there'}! I'm **PulseMentor**, powered by **Groq Llama 3.3 70B**. I have full context on your verified skills, portfolio projects, and target roles.\n\nHow can I help you accelerate your career preparation today?`
-    }
+      timestamp: new Date().toISOString(),
+      content: `Hey **${firstName}**! 👋 I'm **PulseMentor**, your senior engineering buddy here on StudentPulse AI. I've got your skills, GitHub repos, resume, and target roles right in front of me.\n\nAsk me anything—I won't just tell you *"learn SQL"*, I'll tell you **exactly where to study, what topics to focus on, which tools to practice, and which certifications actually count!**`,
+    },
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState(null);
   const [followUps, setFollowUps] = useState(SUGGESTED_CHIPS);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const messagesEndRef = useRef(null);
+  const textareaRef = useRef(null);
 
-  // Backend AI Configuration State
-  const [aiStatus, setAiStatus] = useState({ 
-    configured: false, 
+  const [aiStatus, setAiStatus] = useState({
+    configured: false,
     groq_configured: false,
     groq_model: 'llama-3.3-70b-versatile',
-    active_provider: 'groq'
+    active_provider: 'groq',
   });
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
   useEffect(() => {
     fetchAiStatus();
+    fetchLatestConversation();
   }, []);
+
+  const fetchLatestConversation = async () => {
+    try {
+      const res = await api.get('/mentor/latest');
+      if (res.data?.conversation_id && res.data?.messages?.length > 0) {
+        setConversationId(res.data.conversation_id);
+        setMessages(
+          res.data.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            timestamp: m.timestamp,
+          }))
+        );
+      }
+    } catch (err) {
+      console.error('Failed to restore mentor history', err);
+    }
+  };
+
+  // Auto-grow textarea height
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
 
   const fetchAiStatus = async () => {
     try {
       const res = await api.get('/auth/ai-status');
       setAiStatus(res.data);
     } catch (err) {
-      console.error("Failed to load AI status", err);
+      console.error('Failed to load AI status', err);
     }
   };
 
   const handleSendMessage = async (textToSend) => {
-    const messageText = textToSend || input;
-    if (!messageText.trim() || loading) return;
+    const messageText = textToSend ?? input;
+    if (!messageText.trim() || loading || retryUntil > Date.now()) return;
 
     const userMsg = {
       id: Date.now().toString(),
       role: 'user',
-      content: messageText.trim()
+      timestamp: new Date().toISOString(),
+      content: messageText.trim(),
     };
 
-    setMessages(prev => [...prev, userMsg]);
-    setInput('');
+    setMessages((prev) => [...prev.filter((m) => !m.isError), userMsg]);
+    if (!textToSend) setInput('');
     setLoading(true);
 
     try {
       const res = await api.post('/mentor/chat', {
         message: messageText.trim(),
-        conversation_id: conversationId
+        conversation_id: conversationId,
       });
 
       setConversationId(res.data.conversation_id);
-      setFollowUps(res.data.suggested_follow_ups || []);
+      if (res.data.suggested_follow_ups?.length) {
+        setFollowUps(res.data.suggested_follow_ups);
+      }
 
       const botMsg = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: res.data.reply
+        timestamp: new Date().toISOString(),
+        content: res.data.reply,
       };
-      setMessages(prev => [...prev, botMsg]);
+      setMessages((prev) => [...prev, botMsg]);
     } catch (err) {
-      console.error("Mentor chat failed", err);
-      setMessages(prev => [
-        ...prev,
+      console.error('Mentor chat failed', err);
+      setInput(messageText.trim());
+      const retryAfter = Number(err.response?.data?.retry_after || 0);
+      if (retryAfter > 0) setRetryUntil(Date.now() + retryAfter * 1000);
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== userMsg.id),
         {
-          id: Date.now().toString(),
+          id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: "Sorry, I ran into an issue connecting to the mentoring engine. Please verify that GROQ_API_KEY is configured in backend server/.env."
-        }
+          isError: true,
+          timestamp: new Date().toISOString(),
+          content:
+            err.response?.data?.detail || 'AI is temporarily unavailable. Your message is ready to retry.',
+        },
       ]);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleResetChat = () => {
+  const handleResetChat = async () => {
+    if (conversationId) {
+      try {
+        await api.delete(`/mentor/history/${conversationId}`);
+      } catch (err) {
+        console.error('Failed to clear server chat history', err);
+      }
+    }
     setConversationId(null);
     setFollowUps(SUGGESTED_CHIPS);
+    setInput('');
     setMessages([
       {
-        id: 'welcome-reset',
+        id: `welcome-reset-${Date.now()}`,
         role: 'assistant',
-        content: `Fresh session started! What technical or career topic would you like to explore?`
-      }
+        timestamp: new Date().toISOString(),
+        content: 'Fresh session started! What technical or career topic would you like to explore?',
+      },
     ]);
   };
 
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  const canSend = !loading && retrySeconds === 0 && input.trim().length > 0;
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-12 flex flex-col h-[calc(100vh-12rem)] min-h-[550px]">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-cream-200/80 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-forest-900 text-white flex items-center justify-center shadow-premium">
-            <Bot className="w-6 h-6 text-forest-300" />
+    <PageContainer className="py-5 sm:py-6 flex-1 flex flex-col min-h-[560px] h-[calc(100dvh-5rem)]">
+      <PageHeader
+        eyebrow="24/7 AI Career Guidance"
+        eyebrowIcon={Bot}
+        title="AI Career Mentor"
+        subtitle="Grounded in your verified profile, skills, projects, and target career roles."
+        className="shrink-0 pb-4"
+        action={
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {aiStatus.groq_configured ? (
+              <Badge variant="forest" size="sm" icon={Zap}>
+                AI configured
+              </Badge>
+            ) : (
+              <Badge
+                variant="amber"
+                size="sm"
+                icon={AlertCircle}
+                title="Set GROQ_API_KEY in server/.env"
+              >
+                Groq Key Missing
+              </Badge>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmResetOpen(true)}
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              Reset Chat
+            </Button>
           </div>
-          <div>
-            <h1 className="text-xl font-extrabold text-navy-950 flex items-center gap-2">
-              AI Career Guidance Mentor
-              {aiStatus.groq_configured ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                  <Zap className="w-3 h-3 text-emerald-600 fill-emerald-600" /> Groq Llama 3.3 Active (Backend)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold" title="Set GROQ_API_KEY in server/.env line 21">
-                  <AlertCircle className="w-3 h-3 text-amber-600" /> Groq Key Missing in server/.env
-                </span>
-              )}
-            </h1>
-            <p className="text-xs text-navy-800/60 font-medium">
-              Grounded in your profile, skills, and target career goals
-            </p>
-          </div>
+        }
+      />
+
+      {/* Chat Viewport Panel */}
+      <div className="flex-1 min-h-0 flex flex-col bg-surface rounded-card border border-line shadow-card mt-5 overflow-hidden">
+        {/* Scrollable Messages Area */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 bg-surface-subtle/40"
+          role="log"
+          aria-live="polite"
+          aria-label="Mentor conversation"
+        >
+          {messages.map((m) => {
+            const isUser = m.role === 'user';
+            return (
+              <div
+                key={m.id}
+                className={`group flex items-start gap-3 ${
+                  isUser ? 'flex-row-reverse' : 'flex-row'
+                }`}
+              >
+                <div
+                  className={`w-8 h-8 rounded-control flex items-center justify-center shrink-0 ${
+                    isUser
+                      ? 'bg-forest-800 text-white shadow-sm'
+                      : 'bg-surface border border-line-strong text-forest-800 shadow-sm'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
+                </div>
+
+                <div
+                  className={`flex flex-col max-w-[85%] sm:max-w-[78%] ${
+                    isUser ? 'items-end' : 'items-start'
+                  }`}
+                >
+                  <div
+                    className={`rounded-card px-4 py-3 text-sm shadow-soft ${
+                      isUser
+                        ? 'bg-forest-900 text-white rounded-tr-sm'
+                        : 'bg-surface text-ink-primary border border-line rounded-tl-sm'
+                    }`}
+                  >
+                    <ReactMarkdown components={MARKDOWN_COMPONENTS}>
+                      {m.content}
+                    </ReactMarkdown>
+                  </div>
+
+                  {m.timestamp && (
+                    <span className="text-[10px] font-medium text-ink-muted mt-1 px-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+                      {formatTime(m.timestamp)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Typing Indicator */}
+          {loading && (
+            <div className="flex items-start gap-3" aria-label="PulseMentor is typing">
+              <div className="w-8 h-8 rounded-control bg-surface border border-line-strong text-forest-800 flex items-center justify-center shrink-0 shadow-sm">
+                <Bot className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div className="bg-surface border border-line rounded-card rounded-tl-sm px-4 py-3.5 shadow-soft">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full bg-forest-700 animate-bounce"
+                    style={{ animationDelay: '0ms' }}
+                  />
+                  <span
+                    className="w-2 h-2 rounded-full bg-forest-700 animate-bounce"
+                    style={{ animationDelay: '150ms' }}
+                  />
+                  <span
+                    className="w-2 h-2 rounded-full bg-forest-700 animate-bounce"
+                    style={{ animationDelay: '300ms' }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
         </div>
 
-        <button
-          onClick={handleResetChat}
-          title="Start fresh conversation"
-          className="btn-outline text-xs py-1.5 px-3 flex items-center gap-1.5"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Reset Chat
-        </button>
-      </div>
-
-      {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto space-y-4 pr-2">
-        {messages.map((m) => {
-          const isUser = m.role === 'user';
-          return (
-            <div
-              key={m.id}
-              className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
-            >
-              {/* Avatar */}
-              <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-bold ${
-                isUser 
-                  ? 'bg-forest-700 text-white shadow-sm' 
-                  : 'bg-white border border-cream-300 text-forest-800 shadow-sm'
-              }`}>
-                {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
-              </div>
-
-              {/* Message Bubble */}
-              <div className={`max-w-[80%] rounded-2xl p-4 text-sm leading-relaxed shadow-soft ${
-                isUser
-                  ? 'bg-forest-900 text-white rounded-tr-none'
-                  : 'bg-white text-navy-900 border border-cream-200/90 rounded-tl-none'
-              }`}>
-                <ReactMarkdown className="whitespace-pre-wrap font-normal">{m.content}</ReactMarkdown>
-              </div>
+        {/* Bottom Docked Prompts + Composer */}
+        <div className="shrink-0 bg-surface border-t border-line p-3 sm:p-4 space-y-3">
+          {followUps.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold text-ink-muted uppercase tracking-wider inline-flex items-center gap-1 mr-1">
+                <Lightbulb className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                Suggested:
+              </span>
+              {followUps.slice(0, 4).map((chip, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={loading || retrySeconds > 0}
+                  onClick={() => handleSendMessage(chip)}
+                  className="text-left text-xs font-semibold px-3 py-1.5 rounded-pill bg-surface-subtle border border-line-strong hover:border-forest-500 hover:bg-forest-50 text-ink-primary transition-all duration-150 disabled:opacity-50"
+                >
+                  {chip}
+                </button>
+              ))}
             </div>
-          );
-        })}
+          )}
 
-        {/* Loading Bubble */}
-        {loading && (
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-white border border-cream-300 text-forest-800 flex items-center justify-center shrink-0 shadow-sm">
-              <Bot className="w-4 h-4 animate-spin" />
-            </div>
-            <div className="bg-white border border-cream-200 rounded-2xl rounded-tl-none p-4 shadow-soft">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-forest-600 animate-bounce" style={{ animationDelay: '0ms' }} />
-                <span className="w-2 h-2 rounded-full bg-forest-600 animate-bounce" style={{ animationDelay: '150ms' }} />
-                <span className="w-2 h-2 rounded-full bg-forest-600 animate-bounce" style={{ animationDelay: '300ms' }} />
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Suggested Follow-up Chips */}
-      {followUps.length > 0 && (
-        <div className="shrink-0 flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
-          <span className="text-[11px] font-bold text-navy-800/50 uppercase tracking-wider shrink-0 flex items-center gap-1">
-            <Lightbulb className="w-3 h-3 text-amber-500" /> Prompts:
-          </span>
-          {followUps.slice(0, 3).map((chip, idx) => (
+          {retrySeconds > 0 && (
+            <p role="status" className="text-xs text-amber-800">AI is busy. You can retry in {retrySeconds} seconds. Your message is kept below.</p>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            className="flex items-end gap-2.5 bg-surface-subtle border border-line-strong focus-within:border-forest-700 focus-within:ring-2 focus-within:ring-forest-600/25 rounded-control p-2 transition-all duration-150"
+          >
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              aria-label="Message PulseMentor"
+              placeholder="Ask PulseMentor about career paths, projects, or interview framing... (Enter to send, Shift+Enter for newline)"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={loading || retrySeconds > 0}
+              className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-ink-primary placeholder:text-ink-muted/80 resize-none max-h-40 focus:outline-none leading-relaxed"
+            />
             <button
-              key={idx}
-              type="button"
-              onClick={() => handleSendMessage(chip)}
-              className="text-xs font-semibold px-3 py-1.5 rounded-full bg-white border border-cream-300 hover:border-forest-400 hover:bg-forest-50 text-navy-800 transition-all whitespace-nowrap shadow-sm"
+              type="submit"
+              disabled={!canSend}
+              aria-label="Send message"
+              title="Send message"
+              className={`w-10 h-10 rounded-control flex items-center justify-center shrink-0 transition-all duration-150 ${
+                canSend
+                  ? 'bg-forest-800 hover:bg-forest-900 active:bg-forest-950 text-white shadow-sm'
+                  : 'bg-surface-muted text-ink-muted cursor-not-allowed'
+              }`}
             >
-              {chip}
+              <Send className="w-4 h-4" aria-hidden="true" />
             </button>
-          ))}
+          </form>
         </div>
-      )}
+      </div>
 
-      {/* Input Box */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSendMessage();
-        }}
-        className="shrink-0 relative"
-      >
-        <input
-          type="text"
-          placeholder="Ask PulseMentor about career paths, interview framing, system design..."
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          disabled={loading}
-          className="w-full pl-5 pr-14 py-3.5 bg-white border border-cream-300 rounded-2xl text-sm text-navy-950 focus:outline-none focus:ring-2 focus:ring-forest-500 shadow-premium"
-        />
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl bg-forest-700 hover:bg-forest-800 text-white flex items-center justify-center transition-colors disabled:opacity-40"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
-    </div>
+      {/* Reset Confirmation Dialog */}
+      <ConfirmDialog
+        open={confirmResetOpen}
+        onClose={() => setConfirmResetOpen(false)}
+        onConfirm={handleResetChat}
+        title="Start a new conversation?"
+        description="This will clear your current mentor chat history and reset the conversation context."
+        confirmLabel="Reset Chat"
+        cancelLabel="Keep Chat"
+        variant="danger"
+      />
+    </PageContainer>
   );
 };

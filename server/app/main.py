@@ -1,9 +1,11 @@
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from app.services.ai_client import AIUnavailable
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.config import settings
-from app.database import connect_to_mongo, close_mongo_connection, db_instance, is_db_connected
-from app.routes import auth, profile, skill_gap, dashboard, action_plan, interview, mentor
+from app.database import connect_database, close_database, is_db_connected
+from app.routes import auth, profile, skill_gap, dashboard, action_plan, interview, mentor, quiz, roadmaps
 import logging
 
 # Configure Logging
@@ -17,11 +19,11 @@ logger = logging.getLogger("studentpulse")
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting StudentPulse AI Backend...")
-    await connect_to_mongo()
+    await connect_database()
     yield
     # Shutdown
     logger.info("Shutting down StudentPulse AI Backend...")
-    await close_mongo_connection()
+    await close_database()
 
 app = FastAPI(
     title="StudentPulse AI API",
@@ -29,6 +31,13 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+@app.exception_handler(AIUnavailable)
+async def ai_unavailable_handler(request, exc: AIUnavailable):
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else {}
+    return JSONResponse(status_code=503, headers=headers, content={
+        "detail": exc.message, "code": exc.code, "retry_after": exc.retry_after,
+    })
 
 # CORS Middleware for React Frontend
 app.add_middleware(
@@ -47,6 +56,8 @@ app.include_router(dashboard.router)
 app.include_router(action_plan.router)
 app.include_router(interview.router)
 app.include_router(mentor.router)
+app.include_router(quiz.router)
+app.include_router(roadmaps.router)
 
 @app.get("/")
 async def root():
@@ -62,6 +73,7 @@ async def health_check():
     return {
         "status": "healthy",
         "database_connected": is_db_connected(),
+        "database_backend": "postgresql" if is_db_connected() else "memory",
         "gemini_api_configured": bool(settings.GEMINI_API_KEY),
         "environment": settings.ENVIRONMENT
     }

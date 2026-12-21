@@ -23,3 +23,7 @@ server/venv/
 .idea/
 .vscode/
 *.swp
+
+# Local runtime logs and generated verification artifacts
+*.log
+/artifacts/

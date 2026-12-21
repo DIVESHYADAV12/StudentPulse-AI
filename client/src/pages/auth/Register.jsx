@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Sparkles, Mail, Lock, User, ArrowRight, AlertCircle } from 'lucide-react';
+import { Button, Card, Input } from '../../components/ui';
+import { BrandMark } from '../../components/common/BrandLogo';
+import { Mail, Lock, User, ArrowRight, AlertCircle } from 'lucide-react';
 
 export const Register = () => {
   const [fullName, setFullName] = useState('');
@@ -16,7 +18,7 @@ export const Register = () => {
     e.preventDefault();
     setError('');
     if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+      setError('Password must be at least 6 characters.');
       return;
     }
 
@@ -32,95 +34,74 @@ export const Register = () => {
   };
 
   return (
-    <div className="min-h-screen bg-cream-50 flex items-center justify-center p-6 selection:bg-forest-100 selection:text-forest-900">
-      <div className="max-w-md w-full bg-white rounded-3xl border border-cream-200/80 p-8 shadow-premium">
-        {/* Brand Header */}
-        <div className="text-center mb-8">
-          <div className="w-14 h-14 rounded-2xl bg-forest-900 text-white flex items-center justify-center mx-auto mb-4 shadow-premium">
-            <Sparkles className="w-8 h-8 text-forest-300" />
+    <div className="min-h-screen bg-surface-canvas flex items-center justify-center p-4 sm:p-6">
+      <Card padding="p-6 sm:p-8" className="max-w-md w-full shadow-premium">
+        <div className="text-center mb-7">
+          <div className="flex justify-center mb-4">
+            <BrandMark size="lg" />
           </div>
-          <h1 className="text-2xl font-extrabold text-navy-950 tracking-tight">Create Student Account</h1>
-          <p className="text-sm text-navy-800/70 mt-1">Start your journey toward becoming career-ready</p>
+          <h1 className="text-2xl font-extrabold text-ink-primary tracking-tight">
+            Create Student Account
+          </h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            Start your journey toward becoming career-ready
+          </p>
         </div>
 
-        {/* Error Alert */}
         {error && (
-          <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
-            <p className="text-xs font-semibold text-red-700 leading-relaxed">{error}</p>
+          <div
+            role="alert"
+            className="mb-6 p-3.5 rounded-control bg-rose-50 border border-rose-200 flex items-start gap-2.5"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-700 mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="text-xs font-semibold text-rose-800 leading-relaxed">{error}</p>
           </div>
         )}
 
-        {/* Register Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-navy-900 mb-2">
-              Full Name
-            </label>
-            <div className="relative">
-              <User className="w-5 h-5 text-navy-800/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Alex Morgan"
-                className="w-full pl-11 pr-4 py-3 bg-cream-50/60 border border-cream-200 rounded-xl text-sm text-navy-950 focus:outline-none focus:ring-2 focus:ring-forest-500 focus:bg-white transition-all"
-              />
-            </div>
-          </div>
+          <Input
+            label="Full Name"
+            icon={User}
+            type="text"
+            required
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Alex Morgan"
+          />
 
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-navy-900 mb-2">
-              University Email
-            </label>
-            <div className="relative">
-              <Mail className="w-5 h-5 text-navy-800/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="alex@university.edu"
-                className="w-full pl-11 pr-4 py-3 bg-cream-50/60 border border-cream-200 rounded-xl text-sm text-navy-950 focus:outline-none focus:ring-2 focus:ring-forest-500 focus:bg-white transition-all"
-              />
-            </div>
-          </div>
+          <Input
+            label="University Email"
+            icon={Mail}
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="alex@university.edu"
+          />
 
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-navy-900 mb-2">
-              Password (min. 6 characters)
-            </label>
-            <div className="relative">
-              <Lock className="w-5 h-5 text-navy-800/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-11 pr-4 py-3 bg-cream-50/60 border border-cream-200 rounded-xl text-sm text-navy-950 focus:outline-none focus:ring-2 focus:ring-forest-500 focus:bg-white transition-all"
-              />
-            </div>
-          </div>
+          <Input
+            label="Password (min. 6 characters)"
+            icon={Lock}
+            type="password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="••••••••"
+          />
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full btn-primary py-3 text-sm mt-3 font-bold"
-          >
+          <Button type="submit" size="lg" loading={loading} className="w-full mt-2">
             {loading ? 'Creating Account...' : 'Get Started Free'}
-            <ArrowRight className="w-4 h-4 ml-1" />
-          </button>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </Button>
         </form>
 
-        <div className="text-center mt-6 pt-6 border-t border-cream-200 text-xs text-navy-800/70">
+        <div className="text-center mt-6 pt-5 border-t border-line text-xs text-ink-secondary">
           Already have an account?{' '}
-          <Link to="/login" className="font-bold text-forest-700 hover:text-forest-800 underline decoration-forest-300">
+          <Link to="/login" className="font-bold text-forest-800 hover:underline">
             Sign in
           </Link>
         </div>
-      </div>
+      </Card>
     </div>
   );
 };

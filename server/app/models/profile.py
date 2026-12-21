@@ -69,6 +69,10 @@ class StudentProfile(BaseModel):
     target_roles: List[str] = Field(default_factory=lambda: ["Full-Stack Developer"])
     github_username: Optional[str] = None
     github_repos: List[GitHubRepoSummary] = Field(default_factory=list)
+    resume_filename: Optional[str] = None
+    resume_skills: List[str] = Field(default_factory=list)
+    certifications: List[str] = Field(default_factory=list)
+    resume_updated_at: Optional[datetime] = None
     readiness_score: float = Field(default=0.0, ge=0.0, le=100.0)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -78,6 +82,13 @@ class ProfileUpdate(BaseModel):
     target_roles: Optional[List[str]] = None
     github_username: Optional[str] = None
     github_repos: Optional[List[GitHubRepoSummary]] = None
+    certifications: Optional[List[str]] = None
+
+
+class ResumeTextRequest(BaseModel):
+    resume_text: str = Field(..., min_length=15)
+    filename: str = "pasted-resume.txt"
+    auto_add_skills: bool = True
 
 class ProjectCreate(BaseModel):
     title: str = Field(..., min_length=1)

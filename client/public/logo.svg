@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 284 56" fill="none">
+  <!-- Growth + Pulse Mark -->
+  <rect x="4" y="4" width="48" height="48" rx="13" fill="#064E3B" />
+  <rect x="4.75" y="4.75" width="46.5" height="46.5" rx="12.25" stroke="#047857" stroke-width="1.5" />
+
+  <rect x="31" y="37" width="3.4" height="6.5" rx="1.2" fill="#34D399" fill-opacity="0.5" />
+  <rect x="36.5" y="32.5" width="3.4" height="11" rx="1.2" fill="#34D399" fill-opacity="0.72" />
+  <rect x="42" y="28" width="3.4" height="15.5" rx="1.2" fill="#34D399" fill-opacity="0.95" />
+
+  <path
+    d="M10 31.5H15.5L19.2 23.5L24 37.5L29.5 20.5L32.8 28L42.2 15"
+    stroke="#FAF8F5"
+    stroke-width="3.3"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M35.5 15H42.2V21.7"
+    stroke="#6EE7B7"
+    stroke-width="3.3"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Authentic Editorial Wordmark -->
+  <text x="64" y="31" font-family="Plus Jakarta Sans, Inter, system-ui, sans-serif" font-size="22" font-weight="800" letter-spacing="-0.03em" fill="#064E3B">
+    StudentPulse <tspan fill="#059669" font-weight="800">AI</tspan>
+  </text>
+  <text x="65" y="46" font-family="Plus Jakarta Sans, Inter, system-ui, sans-serif" font-size="10" font-weight="700" letter-spacing="0.15em" fill="#475569">
+    CAREER READINESS
+  </text>
+</svg>

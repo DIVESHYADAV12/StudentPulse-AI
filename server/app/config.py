@@ -7,9 +7,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
     
-    # MongoDB Atlas or Local
-    MONGODB_URI: str = "mongodb://localhost:27017"
-    MONGODB_DB_NAME: str = "studentpulse"
+    # PostgreSQL: leave empty only for temporary local development.
+    DATABASE_URL: str = ""
     
     # JWT Auth
     JWT_SECRET: str = "dev-secret-key-studentpulse-ai-super-secure-token-2026"
@@ -18,11 +17,13 @@ class Settings(BaseSettings):
     
     # Gemini AI
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
 
     # Groq AI (Used for Interview Prep and Career Mentor)
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "qwen/qwen3.8-27b"
+    AI_REQUEST_TIMEOUT_SECONDS: float = 25.0
+    AI_ANALYSIS_CACHE_SECONDS: int = 300
 
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"),

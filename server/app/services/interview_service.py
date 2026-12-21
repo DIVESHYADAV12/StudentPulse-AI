@@ -1,17 +1,15 @@
-import json
-import logging
+from app.models.ai_responses import AnswerEvaluation, FinalEvaluation
+from app.services.ai_client import groq_json
 import uuid
 import re
 from typing import Dict, Any, List, Set, Optional
 from datetime import datetime
-from app.config import settings
 from app.models.interview import (
     InterviewSession, 
     InterviewQuestion, 
     InterviewSessionCreate
 )
 
-logger = logging.getLogger("studentpulse.interview")
 
 CURATED_QUESTIONS: Dict[str, List[Dict[str, Any]]] = {
     "technical": [
@@ -127,26 +125,79 @@ def calculate_relevance_score(user_answer: str, question_text: str, topic: str, 
     overlap = answer_tokens.intersection(domain_tokens)
     return len(overlap) / min(len(domain_tokens), 12)
 
-def create_interview_session(user_id: str, create_in: InterviewSessionCreate) -> InterviewSession:
+def _build_project_question(project: Dict[str, Any], target_role: str, difficulty: str) -> Dict[str, Any]:
+    title = project.get("title") or "your portfolio project"
+    techs = project.get("tech_stack") or []
+    tech_str = ", ".join(techs[:4]) if techs else "your chosen stack"
+    desc = project.get("description") or ""
+    return {
+        "topic": f"Project Deep-Dive ({title})",
+        "question": (
+            f"Walk me through the architecture of your project '{title}' ({tech_str}). "
+            f"What was the hardest technical bottleneck or trade-off you faced, and how would you scale it for 10x traffic as a {target_role}?"
+        ),
+        "ideal": (
+            f"A strong answer explains the data flow and component boundaries in '{title}' ({desc[:120]}), "
+            f"justifies why {tech_str} was selected over alternatives, details a concrete bottleneck (database queries, state sync, or latency), "
+            f"and proposes measurable scaling steps such as caching, indexing, async workers, or observability."
+        ),
+    }
+
+
+async def create_interview_session(
+    user_id: str,
+    create_in: InterviewSessionCreate,
+    profile: Optional[Dict[str, Any]] = None,
+) -> InterviewSession:
     chosen_questions: List[InterviewQuestion] = []
+    projects = (profile or {}).get("projects", []) if profile else []
+    github_repos = (profile or {}).get("github_repos", []) if profile else []
+
+    # Include 1 personalized project question when technical interview and projects exist
+    if create_in.interview_type == "technical" and (projects or github_repos):
+        source_proj = projects[0] if projects else {
+            "title": github_repos[0].get("name", "GitHub Repository"),
+            "tech_stack": github_repos[0].get("tech_stack") or ([github_repos[0].get("language")] if github_repos[0].get("language") else []),
+            "description": github_repos[0].get("description") or "",
+        }
+        pq = _build_project_question(source_proj, create_in.target_role, create_in.difficulty)
+        chosen_questions.append(
+            InterviewQuestion(
+                id=1,
+                question_text=pq["question"],
+                topic=pq["topic"],
+                difficulty=create_in.difficulty,
+                ideal_answer=pq["ideal"],
+            )
+        )
+
     pool = CURATED_QUESTIONS.get(create_in.interview_type, CURATED_QUESTIONS["technical"])
-    
-    matched = [q for q in pool if q.get("role", "").lower() in create_in.target_role.lower() or create_in.target_role.lower() in q.get("role", "").lower()]
+    matched = [
+        q for q in pool
+        if q.get("role", "").lower() in create_in.target_role.lower()
+        or create_in.target_role.lower() in q.get("role", "").lower()
+    ]
     if not matched:
-        matched = pool
+        matched = list(pool)
+    else:
+        matched = list(matched) + [q for q in pool if q not in matched]
 
     if len(matched) < create_in.question_count:
         matched.extend(CURATED_QUESTIONS["behavioral"])
 
-    for i in range(min(create_in.question_count, len(matched))):
-        q = matched[i]
-        chosen_questions.append(InterviewQuestion(
-            id=i + 1,
-            question_text=q["question"],
-            topic=q.get("topic", "Software Engineering"),
-            difficulty=create_in.difficulty,
-            ideal_answer=q.get("ideal")
-        ))
+    idx = 0
+    while len(chosen_questions) < create_in.question_count and idx < len(matched):
+        q = matched[idx]
+        chosen_questions.append(
+            InterviewQuestion(
+                id=len(chosen_questions) + 1,
+                question_text=q["question"],
+                topic=q.get("topic", "Software Engineering"),
+                difficulty=create_in.difficulty,
+                ideal_answer=q.get("ideal"),
+            )
+        )
+        idx += 1
 
     return InterviewSession(
         id=str(uuid.uuid4())[:8],
@@ -157,7 +208,7 @@ def create_interview_session(user_id: str, create_in: InterviewSessionCreate) ->
         status="in_progress",
         questions=chosen_questions,
         current_index=0,
-        created_at=datetime.utcnow()
+        created_at=datetime.utcnow(),
     )
 
 async def evaluate_interview_answer(
@@ -187,21 +238,7 @@ async def evaluate_interview_answer(
             "ideal_answer": ideal_ref or "A proper answer defines the core concept clearly, contrasts trade-offs, and details production considerations."
         }
 
-    # Step 2: Groq AI Evaluation (Llama 3.3 70B) — Mandatory AI provider
-    if not settings.GROQ_API_KEY or len(settings.GROQ_API_KEY) < 5:
-        return {
-            "score": 0,
-            "feedback": "⚠️ Groq AI is mandatory. Please add your GROQ_API_KEY to server/.env in the backend (line 21: GROQ_API_KEY=gsk_...) to enable live evaluation.",
-            "strengths": [],
-            "improvements": ["Set GROQ_API_KEY in server/.env"],
-            "ideal_answer": ideal_ref or "Add GROQ_API_KEY in server/.env to enable AI evaluation."
-        }
-
-    try:
-        from groq import AsyncGroq
-        groq_client = AsyncGroq(api_key=settings.GROQ_API_KEY)
-
-        system_prompt = f"""You are a distinguished Senior Principal Engineer and Technical Interviewer at a top technology company.
+    system_prompt = f"""You are a distinguished Senior Principal Engineer and Technical Interviewer at a top technology company.
 You are conducting a live interview for a candidate applying for the role of '{target_role}'.
 Evaluate the candidate's spoken or written answer with rigorous, objective, and constructive feedback.
 
@@ -211,7 +248,7 @@ STRICT EVALUATION CRITERIA:
 3. Award 7 to 10 out of 10 only if the candidate explains accurate technical mechanisms, trade-offs, and architecture.
 4. Output MUST be valid raw JSON matching the schema below."""
 
-        user_prompt = f"""Question Asked: "{question_text}"
+    user_prompt = f"""Question Asked: "{question_text}"
 Topic: "{topic}"
 Target Role: "{target_role}"
 Candidate's Response: "{cleaned_answer}"
@@ -226,45 +263,12 @@ Return ONLY valid JSON matching this exact structure:
   "ideal_answer": "<A comprehensive, structured model answer showing how a senior engineer would answer this question in a live interview>"
 }}"""
 
-        models_to_try = [settings.GROQ_MODEL]
-        if "qwen/qwen3.8-27b" not in models_to_try:
-            models_to_try.append("qwen/qwen3.8-27b")
-        if "llama3-70b-8192" not in models_to_try:
-            models_to_try.append("llama3-70b-8192")
+    evaluation = await groq_json([
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ], AnswerEvaluation, temperature=.2, max_tokens=1200)
+    return evaluation.model_dump()
 
-        chat_completion = None
-        last_err = None
-        for model_name in models_to_try:
-            try:
-                chat_completion = await groq_client.chat.completions.create(
-                    model=model_name,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    temperature=0.2
-                )
-                if chat_completion and chat_completion.choices:
-                    break
-            except Exception as me:
-                last_err = me
-                continue
-
-        if not chat_completion:
-            raise last_err
-
-        raw_json = chat_completion.choices[0].message.content
-        return json.loads(raw_json)
-    except Exception as e:
-        logger.error(f"Groq interview evaluation error: {e}")
-        return {
-            "score": 0,
-            "feedback": f"Groq evaluation error: {str(e)}. Please ensure your GROQ_API_KEY in server/.env is valid.",
-            "strengths": [],
-            "improvements": ["Check backend GROQ_API_KEY validity"],
-            "ideal_answer": ideal_ref or "Model answer temporarily unavailable."
-        }
 
 async def generate_final_interview_evaluation(
     session: InterviewSession,
@@ -298,12 +302,7 @@ async def generate_final_interview_evaluation(
     calculated_overall = int((total_score / (valid_answers * 10)) * 100) if valid_answers > 0 else 0
     transcript_text = "\n\n".join(qa_summary_lines)
 
-    if settings.GROQ_API_KEY and len(settings.GROQ_API_KEY) > 5:
-        try:
-            from groq import AsyncGroq
-            groq_client = AsyncGroq(api_key=settings.GROQ_API_KEY)
-
-            system_prompt = f"""You are a distinguished Principal Staff Engineer and Engineering Director with 15+ years of experience hiring software engineers for '{target_role}' positions at Tier-1 tech companies.
+    system_prompt = f"""You are a distinguished Principal Staff Engineer and Engineering Director with 15+ years of experience hiring software engineers for '{target_role}' positions at Tier-1 tech companies.
 You have just concluded a comprehensive {difficulty.replace('_', ' ')} {interview_type} mock interview round with a candidate.
 Your goal is to provide an authentic, deeply personalized, and constructive end-of-round evaluation report.
 
@@ -313,7 +312,7 @@ Tone & Persona:
 - Clearly explain WHERE they need to improve and WHAT concrete projects or tools they must build/study next to reach hire-ready status.
 - Return ONLY valid JSON matching the exact schema."""
 
-            user_prompt = f"""Target Role: {target_role}
+    user_prompt = f"""Target Role: {target_role}
 Difficulty Level: {difficulty}
 Interview Round: {interview_type}
 Round Average Score: {calculated_overall}/100
@@ -325,7 +324,7 @@ Generate a personalized end-of-interview evaluation formatted as raw JSON:
 {{
   "overall_score": {calculated_overall},
   "hiring_verdict": "<Choose one: 'Strong Hire' | 'Hire' | 'Lean Hire' | 'Needs Development'>",
-  "executive_summary": "<2-3 detailed paragraphs evaluating their performance: conceptual understanding, depth of technical articulation, trade-off reasoning, and live readiness for {target_role} roles>",
+  "executive_summary": "<2 concise paragraphs evaluating their performance: conceptual understanding, depth of technical articulation, trade-off reasoning, and live readiness for {target_role} roles>",
   "key_strengths": [
     "<Specific technical concept or pattern they demonstrated effectively>",
     "<Second specific strength>"
@@ -337,65 +336,14 @@ Generate a personalized end-of-interview evaluation formatted as raw JSON:
   "mentor_advice": "<Deep, actionable advice written like an experienced engineering leader in {target_role}: exact system design topics, production safeguards (e.g. circuit breakers, indexing, concurrency controls), and specific portfolio architectures they should build over the next 2-3 weeks to stand out to hiring managers>"
 }}"""
 
-            models_to_try = [settings.GROQ_MODEL]
-            if "qwen/qwen3.8-27b" not in models_to_try:
-                models_to_try.append("qwen/qwen3.8-27b")
-            if "llama3-70b-8192" not in models_to_try:
-                models_to_try.append("llama3-70b-8192")
-
-            completion = None
-            for model_name in models_to_try:
-                try:
-                    completion = await groq_client.chat.completions.create(
-                        model=model_name,
-                        messages=[
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt}
-                        ],
-                        response_format={"type": "json_object"},
-                        temperature=0.3
-                    )
-                    if completion and completion.choices:
-                        break
-                except Exception as me:
-                    logger.warning(f"Groq final evaluation try failed with model {model_name}: {me}")
-                    continue
-
-            if completion and completion.choices:
-                raw_json = completion.choices[0].message.content
-                parsed = json.loads(raw_json)
-                return {
-                    "overall_score": parsed.get("overall_score", calculated_overall),
-                    "hiring_verdict": parsed.get("hiring_verdict", "Hire" if calculated_overall >= 70 else "Needs Development"),
-                    "executive_summary": parsed.get("executive_summary", f"You completed the {target_role} interview round with a cumulative score of {calculated_overall}/100."),
-                    "key_strengths": parsed.get("key_strengths", ["Solid foundational terminology"]),
-                    "key_improvements": parsed.get("key_improvements", ["Deepen production architectural explanations and edge-case handling"]),
-                    "mentor_advice": parsed.get("mentor_advice", f"Focus on building end-to-end architectures demonstrating database transactions and async worker queues for {target_role}.")
-                }
-        except Exception as e:
-            logger.error(f"Error calling Groq for final evaluation: {e}")
-
-    # Fallback if Groq call failed or key absent
-    verdict = "Strong Hire" if calculated_overall >= 85 else ("Hire" if calculated_overall >= 70 else ("Lean Hire" if calculated_overall >= 50 else "Needs Development"))
-    return {
-        "overall_score": calculated_overall,
-        "hiring_verdict": verdict,
-        "executive_summary": (
-            f"You completed the {target_role} mock interview round with an overall score of {calculated_overall}/100. "
-            f"Across the questions asked, you showed familiarity with the high-level concepts, but to satisfy senior hiring bars, "
-            f"you must structure your responses with deeper production considerations, such as latency bottlenecks, rollback procedures, and data consistency."
-        ),
-        "key_strengths": [
-            "Clear familiarity with core domain vocabulary",
-            "Direct engagement with the scenario prompts"
-        ],
-        "key_improvements": [
-            "Elaborate on production failure modes, rollback mechanisms, and telemetry",
-            "Quantify trade-offs (e.g. memory overhead, query latency, complexity) rather than giving binary answers"
-        ],
-        "mentor_advice": (
-            f"As someone who has evaluated hundreds of {target_role} candidates, my advice is to stop just explaining theory and practice "
-            f"talking about production systems. Build a project involving concurrent requests and stress test it with mock network failures. "
-            f"When an interviewer asks how a system works, walk them through the happy path, the failure path, and how you monitor it in production."
-        )
-    }
+    evaluation = await groq_json([
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ], FinalEvaluation, temperature=.3, max_tokens=1600)
+    parsed = evaluation.model_dump()
+    # Keep the final score consistent with the individually graded answers.
+    parsed["overall_score"] = calculated_overall
+    parsed["hiring_verdict"] = ("Strong Hire" if calculated_overall >= 85 else
+                                "Hire" if calculated_overall >= 70 else
+                                "Lean Hire" if calculated_overall >= 50 else "Needs Development")
+    return parsed
