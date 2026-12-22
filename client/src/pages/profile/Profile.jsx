@@ -379,7 +379,7 @@ export const Profile = () => {
 
   const handleSyncGithub = async (e) => {
     e.preventDefault();
-    if (!githubUsername.trim()) return;
+    if (!githubUsername.trim() || syncingGithub) return;
 
     try {
       setSyncingGithub(true);
@@ -387,6 +387,9 @@ export const Profile = () => {
         username: githubUsername.trim(),
       });
       setGithubData(res.data);
+      setGithubUsername(res.data.username);
+      setRepoSearch('');
+      setRepoTechFilter('all');
       setProfile((prev) => ({
         ...prev,
         github_username: res.data.username,
@@ -1031,13 +1034,13 @@ export const Profile = () => {
               aria-label="GitHub username"
               value={githubUsername}
               onChange={(e) => setGithubUsername(e.target.value)}
-              placeholder="e.g. torvalds or your-github-handle"
+              placeholder="GitHub username or profile URL"
             />
           </div>
           <Button
             type="submit"
             loading={syncingGithub}
-            disabled={!githubUsername.trim()}
+            disabled={syncingGithub || !githubUsername.trim()}
             className="h-11 shrink-0"
           >
             {!syncingGithub && <RefreshCw className="w-4 h-4" aria-hidden="true" />}

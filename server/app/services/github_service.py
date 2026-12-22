@@ -3,6 +3,7 @@ import logging
 import re
 from typing import Optional, List, Dict, Set
 from collections import Counter
+from urllib.parse import urlsplit
 from app.models.profile import GitHubSyncResponse, GitHubRepoSummary
 
 logger = logging.getLogger("studentpulse.github")
@@ -63,6 +64,11 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
     Extracts comprehensive tech stack tags for every project.
     """
     clean_username = username.strip().lstrip("@")
+    if clean_username.lower().startswith(("https://", "http://", "github.com/", "www.github.com/")):
+        parsed = urlsplit(clean_username if "://" in clean_username else "https://" + clean_username)
+        if parsed.netloc.lower() not in {"github.com", "www.github.com"}:
+            return None
+        clean_username = parsed.path.strip("/")
     if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", clean_username):
         return None
 
@@ -148,7 +154,7 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
             top_languages = [lang for lang, _ in lang_counts.most_common(6)]
 
             return GitHubSyncResponse(
-                username=clean_username,
+                username=user_data.get("login") or clean_username,
                 name=user_data.get("name"),
                 avatar_url=user_data.get("avatar_url"),
                 bio=user_data.get("bio"),

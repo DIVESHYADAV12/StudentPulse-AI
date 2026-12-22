@@ -77,6 +77,25 @@ class GitHubTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await github.fetch_github_profile("user/repos?extra=true"))
             client.assert_not_called()
 
+    async def test_profile_links_and_handles_resolve_to_same_user(self):
+        for value in ["harix28", "@harix28", "https://github.com/harix28/", "github.com/harix28?tab=repositories"]:
+            paths = []
+
+            def handler(request):
+                paths.append(request.url.path)
+                return httpx.Response(200, json=[] if request.url.path.endswith("/repos") else {"login": "harix28", "public_repos": 0})
+
+            with self.subTest(value=value), self.client_patch(handler):
+                result = await github.fetch_github_profile(value)
+                self.assertEqual(result.username, "harix28")
+                self.assertEqual(paths, ["/users/harix28", "/users/harix28/repos"])
+
+    async def test_repository_urls_are_not_treated_as_profile_links(self):
+        with patch.object(github.httpx, "AsyncClient") as client:
+            for value in ["https://github.com/harix28/StudentPulse-AI", "https://example.com/harix28"]:
+                self.assertIsNone(await github.fetch_github_profile(value))
+            client.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
