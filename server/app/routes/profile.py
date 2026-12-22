@@ -10,7 +10,7 @@ from app.models.profile import (
 )
 from app.core.dependencies import get_current_user
 from app.database import get_or_create_profile, update_profile, store
-from app.services.github_service import fetch_github_profile
+from app.services.github_service import fetch_github_profile, GitHubUnavailable
 from app.services.ai_service import analyze_skill_gap
 from app.services.readiness_service import sync_composite_readiness
 from app.services.resume_service import extract_text_from_upload, parse_resume_evidence
@@ -19,6 +19,16 @@ from datetime import datetime
 import uuid
 
 router = APIRouter(prefix="/api/v1/profile", tags=["Student Profile"])
+
+
+async def _fetch_github_or_error(username: str):
+    try:
+        return await fetch_github_profile(username)
+    except GitHubUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub is unavailable or rate limited. Please try again later. Your saved repositories have been preserved.",
+        ) from None
 
 
 @router.get("", response_model=StudentProfile)
@@ -195,7 +205,7 @@ async def sync_github(
     payload: GitHubSyncRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    github_data = await fetch_github_profile(payload.username)
+    github_data = await _fetch_github_or_error(payload.username)
     if not github_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -223,7 +233,7 @@ async def import_github_projects(
     github_repos = profile.get("github_repos", [])
 
     if not github_repos and profile.get("github_username"):
-        fetched = await fetch_github_profile(profile["github_username"])
+        fetched = await _fetch_github_or_error(profile["github_username"])
         if fetched:
             github_repos = [r.model_dump() for r in fetched.repositories]
             await update_profile(current_user["id"], {"github_repos": github_repos})

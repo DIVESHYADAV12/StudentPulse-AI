@@ -252,6 +252,7 @@ export const Profile = () => {
         target_roles: updatedFields.target_roles !== undefined ? updatedFields.target_roles : profile.target_roles,
         github_username: updatedFields.github_username !== undefined ? updatedFields.github_username : githubUsername,
         github_repos: updatedFields.github_repos !== undefined ? updatedFields.github_repos : profile.github_repos,
+        certifications: updatedFields.certifications !== undefined ? updatedFields.certifications : (profile.certifications || []),
       };
 
       const res = await api.put('/profile', payload);
@@ -577,6 +578,7 @@ export const Profile = () => {
 
   const handleAddCertification = async (e) => {
     e.preventDefault();
+    if (saving) return;
     const trimmed = newCert.trim();
     if (!trimmed) return;
     const existing = profile?.certifications || [];
@@ -585,14 +587,13 @@ export const Profile = () => {
       return;
     }
     const updatedCerts = [...existing, trimmed];
-    setProfile((prev) => ({ ...prev, certifications: updatedCerts }));
-    setNewCert('');
-    await persistProfile({ certifications: updatedCerts }, `Added "${trimmed}" certification.`);
+    const saved = await persistProfile({ certifications: updatedCerts }, `Added "${trimmed}" certification.`);
+    if (saved) setNewCert('');
   };
 
   const handleRemoveCertification = async (certName) => {
+    if (saving) return;
     const updatedCerts = (profile?.certifications || []).filter((c) => c !== certName);
-    setProfile((prev) => ({ ...prev, certifications: updatedCerts }));
     await persistProfile({ certifications: updatedCerts }, 'Certification removed.');
   };
 
@@ -974,7 +975,8 @@ export const Profile = () => {
                         type="button"
                         onClick={() => handleRemoveCertification(cert)}
                         aria-label={`Remove certification ${cert}`}
-                        className="text-ink-muted hover:text-rose-700"
+                        disabled={saving}
+                        className="text-ink-muted hover:text-rose-700 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
                       </button>
@@ -998,7 +1000,7 @@ export const Profile = () => {
                   onChange={(e) => setNewCert(e.target.value)}
                 />
               </div>
-              <Button type="submit" variant="secondary" size="md" disabled={!newCert.trim()}>
+              <Button type="submit" variant="secondary" size="md" disabled={saving || !newCert.trim()}>
                 <Plus className="w-4 h-4" aria-hidden="true" /> Add
               </Button>
             </form>

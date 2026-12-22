@@ -7,6 +7,10 @@ from app.models.profile import GitHubSyncResponse, GitHubRepoSummary
 
 logger = logging.getLogger("studentpulse.github")
 
+
+class GitHubUnavailable(Exception):
+    """Upstream failure: callers must preserve previously synced repositories."""
+
 # Canonical tech keywords dictionary for scanning repo titles and descriptions
 KNOWN_TECH_KEYWORDS = [
     "React", "Vue", "Angular", "Next.js", "Nuxt", "Svelte",
@@ -59,7 +63,7 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
     Extracts comprehensive tech stack tags for every project.
     """
     clean_username = username.strip().lstrip("@")
-    if not clean_username:
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", clean_username):
         return None
 
     headers = {
@@ -79,17 +83,29 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
                 return None
             if user_res.status_code != 200:
                 logger.warning(f"GitHub API returned status {user_res.status_code} for user {clean_username}")
-                return None
+                raise GitHubUnavailable()
                 
             user_data = user_res.json()
 
             # 2. Fetch all public repositories (up to 100 per page, sorted by updated)
-            repos_res = await client.get(
-                f"https://api.github.com/users/{clean_username}/repos?per_page=100&sort=updated",
-                headers=headers
-            )
-            
-            repos_data = repos_res.json() if repos_res.status_code == 200 else []
+            repos_data = []
+            page = 1
+            while True:
+                repos_res = await client.get(
+                    f"https://api.github.com/users/{clean_username}/repos",
+                    params={"per_page": 100, "sort": "updated", "page": page},
+                    headers=headers,
+                )
+                if repos_res.status_code != 200:
+                    logger.warning("GitHub repository API returned status %s", repos_res.status_code)
+                    raise GitHubUnavailable()
+                batch = repos_res.json()
+                if not isinstance(batch, list) or not all(isinstance(repo, dict) for repo in batch):
+                    raise GitHubUnavailable()
+                repos_data.extend(batch)
+                if len(batch) < 100:
+                    break
+                page += 1
 
             # 3. Analyze repositories, languages, and technologies
             languages = []
@@ -142,6 +158,6 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
                 repositories=repo_summaries # All repositories returned!
             )
 
-        except httpx.RequestError as e:
-            logger.error(f"Error connecting to GitHub API for {clean_username}: {e}")
-            return None
+        except (httpx.RequestError, ValueError, TypeError, AttributeError) as e:
+            logger.warning("GitHub API request failed: %s", type(e).__name__)
+            raise GitHubUnavailable() from None
