@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field, StrictStr
+from pydantic import BaseModel, Field, StrictStr, model_validator
+import re
 
 
 class AnalysisAdvice(BaseModel):
@@ -36,6 +37,23 @@ class GeneratedQuestion(BaseModel):
     correct_index: int = Field(ge=0, le=3)
     explanation: str = Field(min_length=1)
     fun_fact: str | None = None
+
+    @model_validator(mode='after')
+    def distinct_options(self):
+        keys = []
+        for option in self.options:
+            key = re.sub(r'\s+', ' ', option.strip())
+            if not key:
+                raise ValueError('Quiz options must not be empty')
+            # For unquoted SELECT statements, OFFSET 0 makes no semantic
+            # difference. Do not alter quoted literals or identifiers.
+            if re.match(r'^select\b', key, re.I) and not any(c in key for c in "'\"`"):
+                key = re.sub(r'\boffset\s+0\b', '', key, flags=re.I)
+                key = re.sub(r'\s+', ' ', key).strip().rstrip(';').strip().casefold()
+            keys.append(key)
+        if len(set(keys)) != len(keys):
+            raise ValueError('Quiz options must be distinct, not equivalent queries')
+        return self
 
 
 class GeneratedQuiz(BaseModel):

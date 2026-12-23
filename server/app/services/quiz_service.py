@@ -517,8 +517,12 @@ async def generate_quiz_questions(
 
 Rules:
 - Exactly 4 distinct options per question (no "A)" prefixes).
-- Avoid trivial textbook trivia; focus on real-world debugging, architecture, or practical code reasoning.
-- Include a crisp 1-2 sentence "explanation" and a short entertaining/memorable "fun_fact".
+- Exactly ONE objectively correct option; the other three must be clearly incorrect under the stated assumptions.
+- Never use equivalent SQL queries as competing options (for example, adding OFFSET 0 does not change a query). Avoid ambiguous "most efficient" comparisons that depend on unspecified indexes, execution plans or database engines.
+- Match the requested difficulty. For beginners use clear basic concepts and small examples; do not require unexplained query-plan assumptions.
+- For beginners, use direct questions about basic concepts and small examples. Reserve architecture, execution plans and difficult debugging for higher levels.
+- Use precise SQL semantics: COUNT returning zero is different from a query returning no rows; an unspecified tie order is not a promise of random selection.
+- Include a crisp 1-2 sentence "explanation". Include a factual "fun_fact" only if certain; otherwise use null.
 - Return ONLY raw JSON matching this schema:
 {{
   "questions": [
@@ -536,7 +540,7 @@ Rules:
             generated = await groq_json([
                 {"role": "system", "content": "You are a CS educator. Return strict JSON with accurate, distinct answer options."},
                 {"role": "user", "content": prompt},
-            ], GeneratedQuiz, temperature=.5, max_tokens=min(3600, question_count * 600 + 200))
+            ], GeneratedQuiz, temperature=.2, max_tokens=min(3600, question_count * 600 + 200))
             if len(generated.questions) != question_count:
                 raise AIUnavailable('ai_invalid_response')
             questions = [QuizQuestion(id=i, **q.model_dump()) for i, q in enumerate(generated.questions, 1)]
