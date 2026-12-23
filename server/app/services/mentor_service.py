@@ -2,6 +2,20 @@ from typing import Dict, Any, List
 from app.models.mentor import ChatResponse
 from app.models.ai_responses import MentorAdvice
 from app.services.ai_client import groq_json
+import re
+
+
+def greeting_reply(message: str, first_name: str):
+    """Handle greeting-only messages without spending external AI quota."""
+    cleaned = re.sub(r"[^\w\s]", " ", message.casefold())
+    cleaned = " ".join(cleaned.split())
+    greeting = r"(?:hi+|hey+|hello+|namaste|namaskar|good morning|good afternoon|good evening)"
+    if not re.fullmatch(greeting + r"(?:\s+(?:there|bro|bhai|mentor|pulsementor|sir))?", cleaned):
+        return None
+    name = f" {first_name}" if first_name != "there" else ""
+    if cleaned.startswith(("namaste", "namaskar")) or cleaned.endswith("bhai"):
+        return f"Namaste{name}! Main PulseMentor hoon. Batao, aaj kis cheez mein help chahiye?"
+    return f"Hi{name}! I'm PulseMentor. How can I help you today?"
 
 
 SYSTEM_MENTOR_PERSONA = """You are PulseMentor, a friendly, practical career and technical mentor for a college student.
@@ -26,6 +40,14 @@ async def generate_mentor_reply(
     """
     clean_name = (student_name or "there").split("(")[0].strip()
     first_name = clean_name.split()[0] if clean_name else "there"
+
+    greeting = greeting_reply(user_message, first_name)
+    if greeting:
+        return ChatResponse(
+            reply=greeting,
+            conversation_id=conversation_id,
+            suggested_follow_ups=["Help me plan my learning", "Explain a technical topic", "Help me prepare for an interview"],
+        )
 
     skills = [f"{s.get('name')} ({s.get('proficiency')})" for s in profile.get("skills", [])]
     projects = [

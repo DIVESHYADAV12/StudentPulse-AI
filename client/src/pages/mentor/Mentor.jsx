@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import api from '../../services/api';
+import { canSendMentorMessage } from '../../utils/mentor';
 import { useAuth } from '../../context/AuthContext';
 import { PageContainer } from '../../components/layout/PageContainer';
 import {
@@ -23,9 +24,9 @@ import {
 } from 'lucide-react';
 
 const SUGGESTED_CHIPS = [
-  'Where should I learn SQL, which topics, tools & certifications?',
-  'What tools & certifications should I master for my target role?',
-  'Check my GitHub & profile gaps and build a study plan',
+  'Explain SQL joins with a simple example',
+  'Help me plan my learning for this week',
+  'Use my profile to suggest what to learn next',
   'How should I explain my projects in a technical interview?',
 ];
 
@@ -122,6 +123,7 @@ export const Mentor = () => {
   const firstName = (user?.full_name || 'there').split('(')[0].trim().split(' ')[0] || 'there';
   const [retryUntil, setRetryUntil] = useState(0);
   const [retrySeconds, setRetrySeconds] = useState(0);
+  const [chatError, setChatError] = useState(null);
   useEffect(() => {
     const update = () => setRetrySeconds(Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000)));
     update();
@@ -135,7 +137,7 @@ export const Mentor = () => {
       id: 'welcome',
       role: 'assistant',
       timestamp: new Date().toISOString(),
-      content: `Hey **${firstName}**! 👋 I'm **PulseMentor**, your senior engineering buddy here on StudentPulse AI. I've got your skills, GitHub repos, resume, and target roles right in front of me.\n\nAsk me anything—I won't just tell you *"learn SQL"*, I'll tell you **exactly where to study, what topics to focus on, which tools to practice, and which certifications actually count!**`,
+      content: `Hi **${firstName}**! I'm **PulseMentor**. Ask me about a technical topic, your projects, interview preparation, or what to learn next.`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -200,7 +202,7 @@ export const Mentor = () => {
 
   const handleSendMessage = async (textToSend) => {
     const messageText = textToSend ?? input;
-    if (!messageText.trim() || loading || retryUntil > Date.now()) return;
+    if (!canSendMentorMessage(messageText, loading, retryUntil)) return;
 
     const userMsg = {
       id: Date.now().toString(),
@@ -212,6 +214,7 @@ export const Mentor = () => {
     setMessages((prev) => [...prev.filter((m) => !m.isError), userMsg]);
     if (!textToSend) setInput('');
     setLoading(true);
+    setChatError(null);
 
     try {
       const res = await api.post('/mentor/chat', {
@@ -236,17 +239,11 @@ export const Mentor = () => {
       setInput(messageText.trim());
       const retryAfter = Number(err.response?.data?.retry_after || 0);
       if (retryAfter > 0) setRetryUntil(Date.now() + retryAfter * 1000);
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== userMsg.id),
-        {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          isError: true,
-          timestamp: new Date().toISOString(),
-          content:
-            err.response?.data?.detail || 'AI is temporarily unavailable. Your message is ready to retry.',
-        },
-      ]);
+      setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+      setChatError({
+        code: err.response?.data?.code,
+        message: typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Could not get a mentor reply. Your message is ready to retry.',
+      });
     } finally {
       setLoading(false);
     }
@@ -261,6 +258,7 @@ export const Mentor = () => {
       }
     }
     setConversationId(null);
+    setChatError(null);
     setFollowUps(SUGGESTED_CHIPS);
     setInput('');
     setMessages([
@@ -268,7 +266,7 @@ export const Mentor = () => {
         id: `welcome-reset-${Date.now()}`,
         role: 'assistant',
         timestamp: new Date().toISOString(),
-        content: 'Fresh session started! What technical or career topic would you like to explore?',
+        content: `Hi **${firstName}**! I'm **PulseMentor**. What would you like help with today?`,
       },
     ]);
   };
@@ -280,7 +278,7 @@ export const Mentor = () => {
     }
   };
 
-  const canSend = !loading && retrySeconds === 0 && input.trim().length > 0;
+  const canSend = canSendMentorMessage(input, loading, retrySeconds > 0 ? retryUntil : 0);
 
   return (
     <PageContainer className="py-5 sm:py-6 flex-1 flex flex-col min-h-[560px] h-[calc(100dvh-5rem)]">
@@ -424,8 +422,15 @@ export const Mentor = () => {
             </div>
           )}
 
-          {retrySeconds > 0 && (
-            <p role="status" className="text-xs text-amber-800">AI is busy. You can retry in {retrySeconds} seconds. Your message is kept below.</p>
+          {(chatError || retrySeconds > 0) && (
+            <div role="status" className="rounded-control border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              {retrySeconds > 0
+                ? `The AI service is busy. Retry your question in ${retrySeconds} seconds.`
+                : chatError?.code === 'ai_rate_limited'
+                  ? 'You can retry your question now.'
+                  : chatError?.message}
+              {chatError && <span className="block mt-1">Your unsent message is kept below.</span>}
+            </div>
           )}
           <form
             onSubmit={(e) => {
@@ -442,7 +447,7 @@ export const Mentor = () => {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={loading || retrySeconds > 0}
+              disabled={loading}
               className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-ink-primary placeholder:text-ink-muted/80 resize-none max-h-40 focus:outline-none leading-relaxed"
             />
             <button
