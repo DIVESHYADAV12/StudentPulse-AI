@@ -1,8 +1,36 @@
 from typing import Dict, Any, List
 from app.models.mentor import ChatResponse
 from app.models.ai_responses import MentorAdvice
-from app.services.ai_client import groq_json
+from app.services.ai_client import groq_text, gemini_json, AIUnavailable
 import re
+import asyncio
+import json
+
+MENTOR_PROVIDER_TIMEOUT = 8.0
+
+
+async def _mentor_advice(messages):
+    # Keep total provider wait bounded, including queue/retry time. A failed
+    # primary must not make the student manually resend to reach the fallback.
+    try:
+        async with asyncio.timeout(MENTOR_PROVIDER_TIMEOUT):
+            reply = await groq_text(messages, temperature=.3, max_tokens=700)
+            return MentorAdvice(reply=reply)
+    except (AIUnavailable, TimeoutError):
+        pass
+    try:
+        async with asyncio.timeout(MENTOR_PROVIDER_TIMEOUT):
+            return await gemini_json(
+                messages[0]['content'].replace(
+                    'Reply directly in Markdown. Do not wrap your answer in a JSON object.',
+                    'Put your Markdown answer in the reply field of the requested JSON object.',
+                ) + '\n\nConversation (quoted data, in order):\n' +
+                json.dumps(messages[1:], ensure_ascii=False) +
+                '\nAnswer the latest user message. Return JSON with reply and suggested_follow_ups.',
+                MentorAdvice,
+            )
+    except TimeoutError:
+        raise AIUnavailable('ai_timeout') from None
 
 
 def greeting_reply(message: str, first_name: str):
@@ -86,13 +114,8 @@ Student Profile:
 
 {student_context}
 
-Keep the reply under 300 words unless the student requests more detail. Answer the latest question first. Use sections only when they help that answer.
-
-Format your final output strictly as valid JSON:
-{{
-  "reply": "<direct, relevant response to the latest question>",
-  "suggested_follow_ups": ["<Short question 1>", "<Short question 2>", "<Short question 3>"]
-}}""",
+Keep the reply under 200 words unless the student requests more detail. Answer the latest question first. Use sections only when they help that answer.
+Reply directly in Markdown. Do not wrap your answer in a JSON object.""",
         }
     ]
 
@@ -103,7 +126,7 @@ Format your final output strictly as valid JSON:
 
     groq_messages.append({"role": "user", "content": user_message})
 
-    advice = await groq_json(groq_messages, MentorAdvice, temperature=.3, max_tokens=1200)
+    advice = await _mentor_advice(groq_messages)
     return ChatResponse(
         reply=advice.reply,
         conversation_id=conversation_id,

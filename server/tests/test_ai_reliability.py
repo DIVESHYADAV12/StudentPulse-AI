@@ -186,9 +186,9 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_mentor_appends_prompt_only_once(self):
         from app.services import mentor_service
         history=[{'role':'user','content':'Previous prompt'},{'role':'assistant','content':'Previous reply'}]
-        response=MentorAdvice(reply='Live reply')
+        response='Live reply'
         mocked=AsyncMock(return_value=response)
-        with patch.object(mentor_service,'groq_json',mocked):
+        with patch.object(mentor_service,'groq_text',mocked):
             await mentor_service.generate_mentor_reply('Current prompt',{},history,'conversation','Learner')
         messages=mocked.call_args.args[0]
         self.assertEqual(sum(m['content']=='Current prompt' for m in messages),1)

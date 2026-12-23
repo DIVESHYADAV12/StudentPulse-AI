@@ -106,6 +106,14 @@ Existing in-memory demo data is temporary; this change does not import data from
 
 ## AI availability and retry behavior
 
+Mentor chat uses plain-text Groq replies so ordinary Markdown/SQL answers do not
+depend on JSON generation. If Groq fails or exceeds its eight-second mentor budget,
+the same conversation automatically tries Gemini with a separate eight-second
+budget. Both budgets include provider queue/retry time; these are upper wait bounds,
+not guaranteed response times. If both providers fail, the unsent draft is retained
+and a real availability error is shown. Other structured AI workflows retain JSON
+validation. Greeting-only mentor messages use a short local welcome response.
+
 AI requests use async HTTP with a 25-second total budget (including queue wait/backoff),
 one short retry at most, and provider Retry-After cooldowns. Only the configured model is used.
 `AI_REQUEST_TIMEOUT_SECONDS` and `AI_ANALYSIS_CACHE_SECONDS` can be set in server/.env.

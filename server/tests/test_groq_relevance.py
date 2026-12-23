@@ -59,8 +59,8 @@ class SpamTests(unittest.TestCase):
 
 class MentorRelevanceTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_profile_stays_unknown_and_question_history_is_preserved(self):
-        provider = AsyncMock(return_value=MentorAdvice(reply='A JOIN combines rows.'))
-        with patch.object(mentor,'groq_json',provider):
+        provider = AsyncMock(return_value='A JOIN combines rows.')
+        with patch.object(mentor,'groq_text',provider):
             await mentor.generate_mentor_reply('Explain JOIN in one line', {'education':None}, [{'role':'user','content':'I use PostgreSQL'}], 'test','Hari Sharma')
         messages = provider.call_args.args[0]
         self.assertEqual(messages[-1]['content'],'Explain JOIN in one line')

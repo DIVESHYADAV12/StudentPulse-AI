@@ -17,7 +17,7 @@ class MentorGreetingTests(unittest.IsolatedAsyncioTestCase):
     async def test_greetings_work_without_provider_or_profile_facts(self):
         provider = AsyncMock(side_effect=AIUnavailable('ai_rate_limited', 60))
         for message in ['hi', 'Hii!', 'hello 👋', 'hey bro', 'hi bhai', 'Namaste', 'Good morning, PulseMentor!']:
-            with self.subTest(message=message), patch.object(mentor_service, 'groq_json', provider):
+            with self.subTest(message=message), patch.object(mentor_service, 'groq_text', provider):
                 reply = await mentor_service.generate_mentor_reply(message, {}, [], 'conversation', 'Hari Sharma')
                 self.assertIn('Hari', reply.reply)
                 self.assertEqual(reply.conversation_id, 'conversation')
@@ -26,8 +26,8 @@ class MentorGreetingTests(unittest.IsolatedAsyncioTestCase):
         provider.assert_not_awaited()
 
     async def test_real_questions_with_a_greeting_still_reach_ai(self):
-        provider = AsyncMock(return_value=MentorAdvice(reply='A JOIN combines rows from tables.'))
-        with patch.object(mentor_service, 'groq_json', provider):
+        provider = AsyncMock(return_value='A JOIN combines rows from tables.')
+        with patch.object(mentor_service, 'groq_text', provider):
             for message in ['Hi, explain SQL joins', 'Hello, help me with Python', 'history of SQL']:
                 reply = await mentor_service.generate_mentor_reply(message, {}, [], 'conversation', 'Hari')
                 self.assertIn('JOIN', reply.reply)
@@ -39,7 +39,7 @@ class MentorGreetingTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_current_user] = lambda: {'id': 'greeting-test', 'full_name': 'Hari Sharma'}
         storage = RecordStore()
         provider = AsyncMock(side_effect=AIUnavailable('ai_rate_limited', 60))
-        with patch.object(database, 'store', storage), patch.object(mentor, 'store', storage), patch.object(mentor_service, 'groq_json', provider):
+        with patch.object(database, 'store', storage), patch.object(mentor, 'store', storage), patch.object(mentor_service, 'groq_text', provider):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
                 response = await client.post('/api/v1/mentor/chat', json={'message': 'hi'})
                 self.assertEqual(response.status_code, 200)

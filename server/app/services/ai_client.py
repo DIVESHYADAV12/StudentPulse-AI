@@ -105,6 +105,26 @@ class AITransport:
 transport = AITransport()
 
 
+async def groq_text(messages, *, temperature=.3, max_tokens=700) -> str:
+    """Plain chat does not need the provider's fragile JSON-generation mode."""
+    if not settings.GROQ_API_KEY:
+        raise AIUnavailable('ai_not_configured')
+    response = await transport.request(
+        'groq', 'https://api.groq.com/openai/v1/chat/completions',
+        headers={'Authorization': 'Bearer ' + settings.GROQ_API_KEY},
+        json={'model': settings.GROQ_MODEL, 'messages': messages,
+              'temperature': temperature, 'max_tokens': max_tokens},
+    )
+    try:
+        choice = response.json()['choices'][0]
+        content = choice['message']['content']
+        if not isinstance(content, str) or not content.strip() or choice.get('finish_reason') == 'length':
+            raise ValueError('Incomplete reply')
+        return content.strip()
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise AIUnavailable('ai_invalid_response') from None
+
+
 async def groq_json(messages, schema: type[T], *, temperature=.3, max_tokens=1800) -> T:
     if not settings.GROQ_API_KEY:
         raise AIUnavailable('ai_not_configured')
