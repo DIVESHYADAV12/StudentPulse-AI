@@ -399,8 +399,8 @@ export const Profile = () => {
         prev ? { ...prev, github_username: res.data.username } : prev
       );
       showToast({
-        message: `Synced ${res.data.repositories.length} GitHub repositories for @${res.data.username}.`,
-        type: 'success',
+        message: res.data.notice || `Synced ${res.data.repositories.length} GitHub repositories for @${res.data.username}.`,
+        type: res.data.sync_status === 'saved' ? 'info' : 'success',
       });
     } catch (err) {
       showToast({
@@ -1050,6 +1050,11 @@ export const Profile = () => {
 
         {githubData && (
           <div className="space-y-6">
+            {githubData.notice && (
+              <p role="status" className="rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                {githubData.notice}
+              </p>
+            )}
             <div className="p-5 rounded-card bg-surface-subtle border border-line space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-4">
                 <div className="flex items-center gap-3">

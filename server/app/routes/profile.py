@@ -10,7 +10,7 @@ from app.models.profile import (
 )
 from app.core.dependencies import get_current_user
 from app.database import get_or_create_profile, update_profile, store
-from app.services.github_service import fetch_github_profile, GitHubUnavailable
+from app.services.github_service import fetch_github_profile, GitHubUnavailable, normalize_github_username
 from app.services.ai_service import analyze_skill_gap
 from app.services.readiness_service import sync_composite_readiness
 from app.services.resume_service import extract_text_from_upload, parse_resume_evidence
@@ -21,13 +21,33 @@ import uuid
 router = APIRouter(prefix="/api/v1/profile", tags=["Student Profile"])
 
 
-async def _fetch_github_or_error(username: str):
+async def _fetch_github_or_error(username: str, user_id: Optional[str] = None):
     try:
         return await fetch_github_profile(username)
-    except GitHubUnavailable:
+    except GitHubUnavailable as error:
+        if user_id and error.reason == "rate_limited":
+            saved = await get_or_create_profile(user_id)
+            requested = normalize_github_username(username)
+            if requested and (saved.get("github_username") or "").casefold() == requested.casefold() and saved.get("github_repos"):
+                return GitHubSyncResponse(
+                    username=saved["github_username"],
+                    public_repos=len(saved["github_repos"]),
+                    repositories=saved["github_repos"],
+                    top_languages=list(dict.fromkeys(r["language"] for r in saved["github_repos"] if r.get("language")))[:6],
+                    detected_skills=sorted({t for r in saved["github_repos"] for t in r.get("tech_stack", [])})[:25],
+                    sync_status="saved",
+                    retry_after=error.retry_after,
+                    notice=f"GitHub is rate limited. Showing your previously saved repositories; no fresh sync was performed. Try again in {error.retry_after} seconds.",
+                )
+        detail = (f"GitHub's request limit has been reached. Try again in {error.retry_after} seconds. Your saved repositories have been preserved."
+                  if error.reason == "rate_limited" else
+                  "The server's GitHub token is invalid. Please ask the app owner to update GITHUB_TOKEN."
+                  if error.reason == "token_invalid" else
+                  "GitHub could not be reached. Please try again later. Your saved repositories have been preserved.")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GitHub is unavailable or rate limited. Please try again later. Your saved repositories have been preserved.",
+            detail=detail,
+            headers={"Retry-After": str(error.retry_after)} if error.retry_after else None,
         ) from None
 
 
@@ -205,13 +225,15 @@ async def sync_github(
     payload: GitHubSyncRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    github_data = await _fetch_github_or_error(payload.username)
+    github_data = await _fetch_github_or_error(payload.username, current_user["id"])
     if not github_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"GitHub profile for '{payload.username}' could not be found or accessed",
         )
 
+    if github_data.sync_status == "saved":
+        return github_data
     repo_dicts = [r.model_dump() for r in github_data.repositories]
     updated = await update_profile(
         current_user["id"],

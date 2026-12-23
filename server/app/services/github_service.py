@@ -1,16 +1,72 @@
 import httpx
 import logging
 import re
+import asyncio
+import time
+import math
 from typing import Optional, List, Dict, Set
 from collections import Counter
+from collections import OrderedDict
 from urllib.parse import urlsplit
 from app.models.profile import GitHubSyncResponse, GitHubRepoSummary
+from app.config import settings
 
 logger = logging.getLogger("studentpulse.github")
 
 
 class GitHubUnavailable(Exception):
     """Upstream failure: callers must preserve previously synced repositories."""
+
+    def __init__(self, reason="unavailable", retry_after=0):
+        self.reason = reason
+        self.retry_after = max(0, math.ceil(retry_after))
+        super().__init__(reason)
+
+
+_cache = OrderedDict()
+_lock = asyncio.Lock()
+_cooldown_until = 0.0
+
+
+def _check_response(response):
+    global _cooldown_until
+    if response.status_code == 200:
+        return
+    remaining = response.headers.get("x-ratelimit-remaining")
+    try:
+        message = str(response.json().get("message", "")).lower()
+    except (ValueError, AttributeError):
+        message = ""
+    limited = response.status_code == 429 or (
+        response.status_code == 403 and (remaining == "0" or "rate limit" in message)
+    )
+    if limited:
+        delays = []
+        for value, is_reset in [(response.headers.get("retry-after"), False),
+                                (response.headers.get("x-ratelimit-reset") if remaining == "0" else None, True)]:
+            try:
+                seconds = float(value) - (time.time() if is_reset else 0)
+                if math.isfinite(seconds) and seconds > 0:
+                    delays.append(max(seconds, 1))
+            except (ValueError, TypeError):
+                pass
+        delay = max(delays, default=60.0)
+        _cooldown_until = max(_cooldown_until, time.monotonic() + delay)
+        raise GitHubUnavailable("rate_limited", delay)
+    raise GitHubUnavailable("token_invalid" if response.status_code == 401 else "unavailable")
+
+
+def normalize_github_username(username):
+    normalized = username.strip().lstrip("@")
+    if normalized.lower().startswith(("https://", "http://", "github.com/", "www.github.com/")):
+        try:
+            parsed = urlsplit(normalized if "://" in normalized else "https://" + normalized)
+        except ValueError:
+            return None
+        if parsed.netloc.lower() not in {"github.com", "www.github.com"}:
+            return None
+        normalized = parsed.path.strip("/")
+    return normalized if re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", normalized) else None
 
 # Canonical tech keywords dictionary for scanning repo titles and descriptions
 KNOWN_TECH_KEYWORDS = [
@@ -58,24 +114,21 @@ def extract_tech_stack_for_repo(repo: Dict) -> List[str]:
 
     return sorted(list(techs), key=lambda x: (x != primary_lang, x))
 
-async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
+async def _fetch_remote_profile(username: str) -> Optional[GitHubSyncResponse]:
     """
     Fetches public profile and ALL public repositories for a GitHub user.
     Extracts comprehensive tech stack tags for every project.
     """
-    clean_username = username.strip().lstrip("@")
-    if clean_username.lower().startswith(("https://", "http://", "github.com/", "www.github.com/")):
-        parsed = urlsplit(clean_username if "://" in clean_username else "https://" + clean_username)
-        if parsed.netloc.lower() not in {"github.com", "www.github.com"}:
-            return None
-        clean_username = parsed.path.strip("/")
-    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", clean_username):
+    clean_username = normalize_github_username(username)
+    if not clean_username:
         return None
 
     headers = {
         "Accept": "application/vnd.github.v3+json",
         "User-Agent": "StudentPulse-AI-Platform"
     }
+    if settings.GITHUB_TOKEN.strip():
+        headers["Authorization"] = "Bearer " + settings.GITHUB_TOKEN.strip()
 
     async with httpx.AsyncClient(timeout=12.0) as client:
         try:
@@ -89,7 +142,7 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
                 return None
             if user_res.status_code != 200:
                 logger.warning(f"GitHub API returned status {user_res.status_code} for user {clean_username}")
-                raise GitHubUnavailable()
+                _check_response(user_res)
                 
             user_data = user_res.json()
 
@@ -104,7 +157,7 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
                 )
                 if repos_res.status_code != 200:
                     logger.warning("GitHub repository API returned status %s", repos_res.status_code)
-                    raise GitHubUnavailable()
+                    _check_response(repos_res)
                 batch = repos_res.json()
                 if not isinstance(batch, list) or not all(isinstance(repo, dict) for repo in batch):
                     raise GitHubUnavailable()
@@ -167,3 +220,37 @@ async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
         except (httpx.RequestError, ValueError, TypeError, AttributeError) as e:
             logger.warning("GitHub API request failed: %s", type(e).__name__)
             raise GitHubUnavailable() from None
+
+
+async def fetch_github_profile(username: str) -> Optional[GitHubSyncResponse]:
+    """Coalesce syncs and reuse public snapshots for five minutes.
+
+    Failed/partial responses never enter the cache. Cooldowns apply across users
+    because requests share the server's GitHub API quota.
+    """
+    normalized = normalize_github_username(username)
+    if not normalized:
+        return None
+    key = normalized.casefold()
+    try:
+        async with asyncio.timeout(30):
+            async with _lock:
+                cached = _cache.get(key)
+                if cached and cached[0] > time.monotonic():
+                    _cache.move_to_end(key)
+                    result = cached[1].model_copy(deep=True)
+                    result.sync_status = "cached"
+                    result.notice = "Using a recent GitHub snapshot (up to 5 minutes old)."
+                    return result
+                remaining = _cooldown_until - time.monotonic()
+                if remaining > 0:
+                    raise GitHubUnavailable("rate_limited", remaining)
+                result = await _fetch_remote_profile(normalized)
+                if result is not None:
+                    _cache[key] = (time.monotonic() + 300, result.model_copy(deep=True))
+                    _cache.move_to_end(key)
+                    while len(_cache) > 128:
+                        _cache.popitem(last=False)
+                return result
+    except TimeoutError:
+        raise GitHubUnavailable("timeout") from None

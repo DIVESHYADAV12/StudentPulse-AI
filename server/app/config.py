@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     AI_REQUEST_TIMEOUT_SECONDS: float = 25.0
     AI_ANALYSIS_CACHE_SECONDS: int = 300
 
+    # Optional server-only token for public GitHub API requests.
+    GITHUB_TOKEN: str = ""
+
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"),
         env_file_encoding="utf-8",

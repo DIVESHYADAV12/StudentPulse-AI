@@ -122,6 +122,22 @@ is labelled ai_generated=false with an ai_notice. Provider quotas still apply.
 
 ## Deploy on Render with Neon PostgreSQL (native runtime)
 
+### GitHub sync rate limits
+
+Set an optional dedicated `GITHUB_TOKEN` in the server environment (Render service ->
+Environment). Use minimal permissions for reading public GitHub metadata; never put
+the token in a `VITE_*` variable, commit it, or paste it into screenshots. The token
+is used only for server-to-GitHub API requests. No private repository access is needed.
+
+Without a token, public requests share GitHub's IP-based unauthenticated quota with
+other traffic from the hosting IP. Sync reuses successful public snapshots for five
+minutes, coalesces concurrent requests, and respects GitHub Retry-After/reset headers.
+A rate-limited refresh of the same previously synced account can show its saved
+repositories with an explicit notice; it does not claim a fresh sync. Switching to
+an uncached account still requires GitHub to be available and quota to remain.
+In-process caching/cooldowns reset when the service restarts and are not shared
+across multiple workers. Previously saved profile records remain in PostgreSQL.
+
 This repository includes render.yaml and render-build.sh. Render uses its native Python
 runtime; the build script installs backend dependencies and compiles the React client.
 FastAPI serves client/dist and the API from one origin. Browser refreshes on /dashboard,

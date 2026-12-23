@@ -59,6 +59,9 @@ class GitHubSyncResponse(BaseModel):
     top_languages: List[str] = Field(default_factory=list)
     detected_skills: List[str] = Field(default_factory=list)
     repositories: List[GitHubRepoSummary] = Field(default_factory=list)
+    sync_status: str = "live"
+    notice: Optional[str] = None
+    retry_after: int = 0
 
 class StudentProfile(BaseModel):
     id: Optional[str] = None
